@@ -415,6 +415,25 @@ MUTACIONES = [
      [("'data/adaptadores.tsv', 'data/extremos.tsv')", "'data/adaptadores.tsv')")]),
     ("§6 4N: no empuja extremos.tsv", "notebooks/20_alinear.ipynb",
      [("           'data/extremos.tsv'],", "           ],")]),
+    # Réplica primario -> duplicado (matriz.py replica, §4b de 30_matriz) y el
+    # arreglo del etiquetado que comparte.
+    ("replica: el solapamiento como intervalos cerrados", "scripts/matriz.py",
+     [("if s < b and a < e]", "if s <= b and a <= e]")]),
+    ("replica: en el lugar compara contra todo el duplicado", "scripts/matriz.py",
+     [('ind = indice_maduros([(g["locus_id"], g["mayoritario"]) for g in sol], semilla)',
+       'ind = indice_maduros([(g["locus_id"], g["mayoritario"]) for g in dup], semilla)')]),
+    ("replica: no mira atrás del largo máximo", "scripts/matriz.py",
+     [("i0 = bisect.bisect_left(inicios, a - maxlar)", "i0 = bisect.bisect_left(inicios, a)")]),
+    ("replica: acepta el duplicado primero", "scripts/matriz.py",
+     [("        if roles != {rol}:", "        if False:")]),
+    ("replica: compara coordenadas de ensamblados distintos", "scripts/matriz.py",
+     [('        if acc["primario"] != acc["duplicado"]:', '        if False:')]),
+    ("etiquetar: el índice deja las referencias en U", "scripts/matriz.py",
+     [("    for nombre, seq in maduros:\n        seq = adn(seq)\n", "    for nombre, seq in maduros:\n")]),
+    ("etiquetar: vuelve a ganar el más parecido aunque no califique", "scripts/matriz.py",
+     [("k = (not pasa, mm, abs(dlen), nombre)", "k = (mm, abs(dlen), nombre)")]),
+    ("§4b: no sube la réplica a Drive", "notebooks/30_matriz.ipynb",
+     [("shutil.copy2(_out, FEAT_DRIVE / _o / 'primario.replica.tsv')", "pass")]),
     # matriz: el duplicado es la validacion independiente; si entra al
     # entrenamiento deja de serlo y nada lo delata.
     ("matriz: el duplicado entra al entrenamiento", "scripts/matriz.py",

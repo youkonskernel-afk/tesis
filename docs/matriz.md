@@ -130,7 +130,8 @@ esa fila.
 ### Lo que no es feature y no puede serlo
 
 Si el locus reaparece en el duplicado. El duplicado es la validación
-independiente, y usarlo como señal la anula.
+independiente, y usarlo como señal la anula. Por eso la réplica (más abajo) va
+a un fichero aparte y no a la matriz.
 
 ## Etiquetado
 
@@ -141,6 +142,14 @@ de la base.
   de una base ya es otro miRNA).
 - **Cuerpo:** **a lo sumo 1 diferencia** en el resto de la parte común.
 - **Largo:** una diferencia de **hasta 3 nt**, por los isomiRs del 3'.
+
+Cuando varios maduros comparten la semilla, **gana uno que pase los tres
+umbrales**, y solo si ninguno pasa se informa el más parecido. Antes ganaba el
+más parecido a secas: uno exacto pero 4 nt más largo (`mm 0, dlen 4`) le ganaba
+a uno con 1 diferencia y del mismo largo (`mm 1, dlen 0`), y el locus quedaba sin
+etiquetar teniendo un maduro que califica. En `gadmo` no cambió ninguna
+etiqueta —se re-etiquetaron las dos matrices y dan 198 y 172 positivos, igual—,
+pero en una familia grande puede.
 
 Los tres umbrales son parámetros (`--semilla`, `--max-mm`, `--holgura`). La matriz
 guarda la mejor coincidencia aunque quede fuera del umbral:
@@ -175,6 +184,52 @@ formato de `loo_cv.py`.
   - un `locus_id` se repite.
 - No exporta nada de `y_ref`, `y_mm` ni `y_dlen`: le darían la etiqueta al modelo.
 
+## Réplica: ¿reaparece en el duplicado?
+
+`matriz.py replica <primario> <duplicado> -o R.tsv` (§4b del notebook) es la
+validación del diseño: un locus que el modelo prioriza en el primario y que
+reaparece en el duplicado —un experimento independiente— es mucho más
+defendible que uno que existe en uno solo.
+
+**No es feature.** Va a `Drive/40_features/<org>/primario.replica.tsv`, aparte:
+la matriz no se toca (su sha256 sigue siendo el de `data/matrices.tsv`) y
+`exportar` no la ve.
+
+**El criterio** es el mismo del etiquetado, sobre un locus del duplicado que se
+solapa: semilla 5' exacta, ≤ 1 diferencia, ± 3 nt. Se eligió midiendo en `gadmo`
+(1869 loci del primario contra 2163 del duplicado, el mismo ensamblado):
+
+| criterio | positivos | miRNA-like sin etiquetar | resto sin etiquetar |
+| :-- | --: | --: | --: |
+| mismo RNA mayoritario exacto | 58% | 42% | 13% |
+| **en el lugar + criterio del etiquetado** (`rep_lugar`) | **71%** | 51% | 18% |
+| por secuencia, en cualquier locus (`rep_secuencia`) | 79% | 56% | 23% |
+
+- El mayoritario exacto es demasiado estricto: el 3' varía por isomiRs, y el
+  brazo dominante puede cambiar entre experimentos. En el locus de miR-199 fue
+  el 3p en el primario y el 5p en el duplicado. Es la lección del etiquetado
+  otra vez: anclar en el 5'.
+- Por secuencia en cualquier lugar encuentra más positivos, pero también más
+  fondo, y separa peor: 79/23 = 3.4 veces contra 71/18 = 4.0. Un fragmento de
+  tRNA con siete copias "replica" siete veces. Va como columna aparte porque
+  sirve para un multimapeado que en el duplicado quedó en otra copia (let-7);
+  el criterio es `rep_lugar`.
+- **La sensibilidad depende de la profundidad**: replicaron el 47% de los
+  positivos con 50-200 reads y el 81% de los que tienen más de 10 000. Que un
+  candidato poco expresado no replique no dice mucho; que replique, sí.
+
+Las coordenadas son las de YASMA, base 0 y semiabiertas, las mismas que usa
+`construir()` para contar reads: dos loci que se tocan sin pisarse son vecinos,
+no el mismo. Se niega:
+- si el primero no es el primario: la validación va del descubrimiento a la
+  réplica;
+- si los dos se alinearon contra ensamblados distintos (`data/alineamientos.tsv`),
+  porque las coordenadas no se comparan.
+
+Columnas: `rep_solapan` (cuántos loci del duplicado se solapan), `rep_lugar`,
+`rep_secuencia`, y el locus del duplicado que coincidió (`rep_locus`,
+`rep_mayoritario`, `rep_reads`).
+
 ## Excel, para mirarlas
 
 `matriz.py excel <M.tsv>... -o features.xlsx` (§6 del notebook) junta las
@@ -198,6 +253,7 @@ Va a Drive, no a git.
 | Maduros de MirGeneDB | `Drive/40_features/maduros/<org>.fa` |
 | Lo que entra a `loo_cv.py` | `Drive/40_features/features_entrenamiento.tsv` |
 | Todas las matrices en Excel, para mirarlas | `Drive/40_features/features.xlsx` |
+| Réplica de cada locus del primario en el duplicado | `Drive/40_features/<org>/primario.replica.tsv` |
 | Registro en git: qué matriz se armó | `data/matrices.tsv` (loci, positivos, features, **sha256**) |
 | Registro en git: de dónde salieron los positivos | `data/maduros.tsv` (fuente, URL, sha256) |
 

@@ -6,6 +6,7 @@
     ./scripts/matriz.py etiquetar <M.tsv> <maduros.fa>... [-o M.tsv]
     ./scripts/matriz.py exportar  <M.tsv>... -o features.tsv        (lo que lee loo_cv.py)
     ./scripts/matriz.py excel     <M.tsv>... -o features.xlsx       para mirarlas, con diccionario
+    ./scripts/matriz.py replica   <primario.tsv> <duplicado.tsv> -o R.tsv   ¿reaparece en el duplicado?
 
 Una fila por locus, una columna por feature. El locus es lo que anota
 `yasma tradeoff` sobre el BAM de `yasma align`: el alineamiento con `-m 50` es
@@ -45,7 +46,9 @@ LAS FEATURES (lista exacta en FEATURES; docs/matriz.md las justifica una por una
                   tallo de una horquilla.
 
 LO QUE NO ES FEATURE Y NO PUEDE SERLO: si el locus reaparece en el duplicado.
-El duplicado es la validación independiente; meterlo como señal la anula.
+El duplicado es la validación independiente; meterlo como señal la anula. Por
+eso `replica` escribe un fichero APARTE (<org>/primario.replica.tsv) y no toca
+la matriz: ni entra a `exportar`, ni le cambia el sha256 que registra §5.
 
 ETIQUETADO (docs/positivos.md): por secuencia, no por coordenada. Un locus es
 positivo si su RNA mayoritario coincide con un maduro de la base: las primeras
@@ -60,6 +63,7 @@ EXPORTAR solo saca los PRIMARIOS de los organismos de entrenamiento
 validación independiente, y si entra deja de serlo.
 """
 import argparse
+import bisect
 import collections
 import csv
 import math
@@ -380,39 +384,53 @@ def leer_fasta(rutas):
 
 
 def indice_maduros(maduros, semilla=SEMILLA):
+    """Las referencias por su semilla, en ADN. El adn() va ACÁ y no solo en
+    leer_fasta: el RNA mayoritario de una matriz viene en U, y una referencia en
+    U contra una consulta en T no comparte ninguna semilla — no falla, da 0%."""
     ind = collections.defaultdict(list)
     for nombre, seq in maduros:
+        seq = adn(seq)
         if len(seq) >= semilla:
             ind[seq[:semilla]].append((nombre, seq))
     return ind
 
 
-def mejor_coincidencia(seq, indice, semilla=SEMILLA):
+def mejor_coincidencia(seq, indice, semilla=SEMILLA, max_mm=None, holgura=None):
     """(ref, mm, dlen) del maduro más parecido que comparte la semilla exacta, o
     None. mm cuenta diferencias en la parte común después de la semilla; dlen es
     largo(locus) - largo(ref). Sin desplazar el 5': un corrimiento de una base
-    ya es otro miRNA."""
+    ya es otro miRNA.
+
+    Con max_mm y holgura, gana primero una referencia que PASA los dos umbrales.
+    Si no, uno exacto pero 4 nt más largo (mm 0, dlen 4) le ganaba a uno con 1
+    diferencia y del mismo largo (mm 1, dlen 0), y el locus quedaba sin
+    etiquetar teniendo un maduro que califica."""
     seq = adn(seq)
     mejor, clave = None, None
     for nombre, ref in indice.get(seq[:semilla], []):
         comun = min(len(seq), len(ref))
         mm = sum(1 for i in range(semilla, comun) if seq[i] != ref[i])
         dlen = len(seq) - len(ref)
-        k = (mm, abs(dlen), nombre)
+        pasa = (max_mm is None or mm <= max_mm) and (holgura is None or abs(dlen) <= holgura)
+        k = (not pasa, mm, abs(dlen), nombre)
         if clave is None or k < clave:
             mejor, clave = (nombre, mm, dlen), k
     return mejor
 
 
+def califica(m, max_mm=MAX_MM, holgura=HOLGURA):
+    return m is not None and m[1] <= max_mm and abs(m[2]) <= holgura
+
+
 def etiquetar(filas, maduros, semilla=SEMILLA, max_mm=MAX_MM, holgura=HOLGURA):
     ind = indice_maduros(maduros, semilla)
     for f in filas:
-        m = mejor_coincidencia(f["mayoritario"], ind, semilla)
+        m = mejor_coincidencia(f["mayoritario"], ind, semilla, max_mm, holgura)
         if m is None:
             f.update(y=0, y_ref="", y_mm="", y_dlen="")
         else:
             ref, mm, dlen = m
-            f.update(y=int(mm <= max_mm and abs(dlen) <= holgura), y_ref=ref, y_mm=mm, y_dlen=dlen)
+            f.update(y=int(califica(m, max_mm, holgura)), y_ref=ref, y_mm=mm, y_dlen=dlen)
     return filas
 
 
@@ -429,6 +447,151 @@ def cmd_etiquetar(a):
     print(f"{len(maduros)} maduros; {pos} de {len(filas)} loci positivos "
           f"(semilla {a.semilla}, ≤{a.max_mm} mm, ±{a.holgura} nt); "
           f"{cerca} comparten semilla pero quedan afuera del umbral")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# Réplica: ¿el locus del primario reaparece en el duplicado?
+# --------------------------------------------------------------------------
+# Es la validación del diseño (CLAUDE.md): un candidato que el modelo prioriza
+# en el primario y que reaparece en un experimento independiente es mucho más
+# defendible que uno que existe en uno solo. NO es feature: va a un fichero
+# aparte y `exportar` no lo ve.
+#
+# EL CRITERIO, medido en gadmo (1869 loci del primario contra 2163 del duplicado,
+# el mismo ensamblado) y no elegido a ojo:
+#
+#                                   positivos   miRNA-like sin   resto sin
+#                                               etiquetar        etiquetar
+#   mismo RNA mayoritario exacto      58%          42%            13%
+#   en el lugar + criterio etiquetado 71%          51%            18%
+#   en cualquier lugar, por secuencia 79%          56%            23%
+#
+# - "En el lugar": un locus del duplicado que se SOLAPA, cuyo mayoritario cumple
+#   el MISMO criterio que el etiquetado (semilla 5' exacta, <= MAX_MM, +-HOLGURA).
+#   El mayoritario exacto es demasiado estricto: el 3' varía por isomiRs y el
+#   brazo dominante puede cambiar entre experimentos (miR-199 dio 3p en uno y
+#   5p en el otro, en el mismo locus). Es la lección del etiquetado otra vez.
+# - Por secuencia en cualquier locus encuentra más positivos, pero también más
+#   fondo, y separa peor (79/23 = 3.4 veces contra 71/18 = 4.0): un fragmento de
+#   tRNA en siete copias "replica" siete veces. Sirve para un multimapeado que
+#   en el duplicado quedó en otra copia (let-7), y por eso va como columna
+#   aparte (`rep_secuencia`); el criterio es `rep_lugar`.
+#
+# La sensibilidad depende de la profundidad: los positivos con 50-200 reads
+# replicaron 47% y los de más de 10 000, 81%. Que un candidato poco expresado no
+# replique no dice mucho; que replique, sí.
+REPLICA = ["org", "locus_id", "locus", "mayoritario", "reads_yasma", "y",
+           "rep_solapan", "rep_lugar", "rep_secuencia", "rep_locus", "rep_mayoritario", "rep_reads"]
+
+
+def _por_cromosoma(filas):
+    """{chrom: (inicios ordenados, [(ini, fin, fila)], largo máximo)}"""
+    d = collections.defaultdict(list)
+    for f in filas:
+        c, a, b = partir_locus(f["locus"])
+        d[c].append((a, b, f))
+    out = {}
+    for c, xs in d.items():
+        xs.sort(key=lambda t: t[0])
+        out[c] = ([a for a, _, _ in xs], xs, max(b - a for a, b, _ in xs))
+    return out
+
+
+def solapados(indice, locus):
+    """Los loci del índice que se solapan con `locus`. Las coordenadas de YASMA
+    son base 0 y semiabiertas, las mismas que `bamf.fetch` (construir() las usa
+    así): [a, b) y [s, e) se solapan si s < b y a < e. Uno que termina donde el
+    otro empieza es vecino, no el mismo locus."""
+    c, a, b = partir_locus(locus)
+    if c not in indice:
+        return []
+    inicios, xs, maxlar = indice[c]
+    i0 = bisect.bisect_left(inicios, a - maxlar)
+    i1 = bisect.bisect_left(inicios, b)
+    return [f for s, e, f in xs[i0:i1] if s < b and a < e]
+
+
+def replica(prim, dup, semilla=SEMILLA, max_mm=MAX_MM, holgura=HOLGURA):
+    """Una fila de REPLICA por locus del primario."""
+    pos = _por_cromosoma(dup)
+    por_id = {f["locus_id"]: f for f in dup}
+    ind_seq = indice_maduros([(f["locus_id"], f["mayoritario"]) for f in dup], semilla)
+    salida = []
+    for f in prim:
+        sol = solapados(pos, f["locus"])
+        ind = indice_maduros([(g["locus_id"], g["mayoritario"]) for g in sol], semilla)
+        m = mejor_coincidencia(f["mayoritario"], ind, semilla, max_mm, holgura)
+        ms = mejor_coincidencia(f["mayoritario"], ind_seq, semilla, max_mm, holgura)
+        g = por_id[m[0]] if califica(m, max_mm, holgura) else None
+        salida.append({
+            "org": f["org"], "locus_id": f["locus_id"], "locus": f["locus"],
+            "mayoritario": f["mayoritario"], "reads_yasma": f["reads_yasma"], "y": f.get("y", ""),
+            "rep_solapan": len(sol), "rep_lugar": int(g is not None),
+            "rep_secuencia": int(califica(ms, max_mm, holgura)),
+            "rep_locus": g["locus_id"] if g else "", "rep_mayoritario": g["mayoritario"] if g else "",
+            "rep_reads": g["reads_yasma"] if g else "",
+        })
+    return salida
+
+
+def resumen_replica(filas):
+    """Líneas de texto: tasa de réplica por grupo de etiqueta y por profundidad."""
+    grupos = [("positivos (y=1)", [f for f in filas if str(f["y"]) == "1"]),
+              ("sin etiquetar (y=0)", [f for f in filas if str(f["y"]) == "0"])]
+    if not any(xs for _, xs in grupos):
+        grupos = [("todos (sin etiqueta)", filas)]
+    pct = lambda xs, c: 100 * sum(int(f[c]) for f in xs) / len(xs) if xs else float("nan")
+    out = [f"  {'':22s}{'loci':>7s}{'en el lugar':>14s}{'por secuencia':>16s}"]
+    for nombre, xs in grupos:
+        out.append(f"  {nombre:22s}{len(xs):7d}{pct(xs, 'rep_lugar'):13.1f}%{pct(xs, 'rep_secuencia'):15.1f}%")
+    out.append("  en el lugar, por profundidad del locus en el primario:")
+    for lo, hi in ((50, 200), (200, 1000), (1000, 10000), (10000, None)):
+        tramo = f"{lo}-{hi}" if hi else f">={lo}"
+        partes = []
+        for nombre, xs in grupos:
+            ys = [f for f in xs if int(f["reads_yasma"]) >= lo and (hi is None or int(f["reads_yasma"]) < hi)]
+            partes.append(f"{nombre.split(' ')[0]} {pct(ys, 'rep_lugar'):5.1f}% (n={len(ys)})")
+        out.append(f"    {tramo:>12s} reads: " + "   ".join(partes))
+    return out
+
+
+def accesiones(org, ruta):
+    """{rol: accession} de data/alineamientos.tsv para un organismo."""
+    if not pathlib.Path(ruta).is_file():
+        return {}
+    with open(ruta) as h:
+        lineas = [l for l in h if not l.startswith("#")]
+    return {f["rol"]: f["accession"] for f in csv.DictReader(lineas, delimiter="\t") if f.get("org") == org}
+
+
+def cmd_replica(a):
+    _, prim = leer_tsv(a.primario)
+    _, dup = leer_tsv(a.duplicado)
+    if not prim or not dup:
+        raise SystemExit("una de las dos matrices está vacía")
+    orgs = {f["org"] for f in prim} | {f["org"] for f in dup}
+    if len(orgs) != 1:
+        raise SystemExit(f"las dos matrices tienen que ser del mismo organismo, y hay {sorted(orgs)}")
+    # La validación va del primario (descubrimiento) al duplicado, nunca al revés.
+    for ruta, filas, rol in ((a.primario, prim, "primario"), (a.duplicado, dup, "duplicado")):
+        roles = {f["rol"] for f in filas}
+        if roles != {rol}:
+            raise SystemExit(f"{ruta}: esperaba rol {rol} y tiene {sorted(roles)}")
+    (org,) = orgs
+    acc = accesiones(org, a.alineamientos)
+    if "primario" in acc and "duplicado" in acc:
+        if acc["primario"] != acc["duplicado"]:
+            raise SystemExit(f"{org}: el primario se alineó contra {acc['primario']} y el duplicado "
+                             f"contra {acc['duplicado']}: las coordenadas no se comparan")
+    else:
+        print(f"AVISO: no encontré los dos ensamblados de {org} en {a.alineamientos}: no pude "
+              "comprobar que las coordenadas sean comparables")
+    filas = replica(prim, dup, a.semilla, a.max_mm, a.holgura)
+    escribir(filas, a.o, REPLICA)
+    print(f"{org}: {len(prim)} loci del primario contra {len(dup)} del duplicado "
+          f"(semilla {a.semilla}, <={a.max_mm} mm, +-{a.holgura} nt) -> {a.o}")
+    print("\n".join(resumen_replica(filas)))
     return 0
 
 
@@ -760,12 +923,22 @@ def main(argv=None):
     p.add_argument("matrices", type=pathlib.Path, nargs="+")
     p.add_argument("-o", required=True, type=pathlib.Path)
 
+    p = sub.add_parser("replica", help="¿el locus del primario reaparece en el duplicado?")
+    p.add_argument("primario", type=pathlib.Path)
+    p.add_argument("duplicado", type=pathlib.Path)
+    p.add_argument("-o", required=True, type=pathlib.Path)
+    p.add_argument("--alineamientos", type=pathlib.Path, default=RAIZ / "data" / "alineamientos.tsv",
+                   help="para comprobar que los dos se alinearon contra el mismo ensamblado")
+    p.add_argument("--semilla", type=int, default=SEMILLA)
+    p.add_argument("--max-mm", type=int, default=MAX_MM)
+    p.add_argument("--holgura", type=int, default=HOLGURA)
+
     a = ap.parse_args(argv)
     if a.cmd == "anotar":
         anotar(a.bam, a.dir, a.yasma)
         return 0
     return {"features": cmd_features, "etiquetar": cmd_etiquetar, "exportar": cmd_exportar,
-            "excel": cmd_excel}[a.cmd](a)
+            "excel": cmd_excel, "replica": cmd_replica}[a.cmd](a)
 
 
 if __name__ == "__main__":

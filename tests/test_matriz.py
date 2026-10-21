@@ -268,6 +268,23 @@ chk("5' corrido una base: sin referencia", y_de(MIR[1:])["y_ref"] == "", y_de(MI
 chk("de la familia, elige el de menos diferencias",
     y_de(MIR[:12] + "CC" + MIR[14:])["y_ref"] == "gmo-Mir-1-b")
 
+print("== 7b. gana el maduro que PASA los umbrales, no el más parecido a secas")
+# Uno exacto pero 4 nt más largo (mm 0, dlen -4) le ganaba a otro con 1
+# diferencia y del mismo largo (mm 1, dlen 0): el locus quedaba sin etiquetar
+# teniendo un maduro que califica.
+LARGO = MIR + "ACGU"                                   # 26: exacto en la parte común
+UNO = MIR[:15] + ("A" if MIR[15] != "A" else "C") + MIR[16:]   # 22, 1 diferencia
+maduros_b = [("largo", matriz.adn(LARGO)), ("uno", matriz.adn(UNO))]
+fb = {"mayoritario": MIR}
+matriz.etiquetar([fb], maduros_b)
+chk("positivo, con el que califica", fb["y"] == 1 and fb["y_ref"] == "uno" and fb["y_mm"] == 1, fb)
+fb2 = {"mayoritario": MIR}
+matriz.etiquetar([fb2], [("largo", matriz.adn(LARGO))])
+chk("si ninguno califica, igual informa el más parecido", fb2["y"] == 0 and fb2["y_ref"] == "largo"
+    and fb2["y_dlen"] == -4, fb2)
+chk("el índice pasa a ADN las referencias en U (el mayoritario de una matriz viene así)",
+    matriz.mejor_coincidencia(MIR, matriz.indice_maduros([("r", MIR)])) == ("r", 0, 0))
+
 print("== 8. exportar: solo primarios de entrenamiento, nunca el duplicado")
 with tempfile.TemporaryDirectory() as d:
     d = pathlib.Path(d)
@@ -406,6 +423,139 @@ with tempfile.TemporaryDirectory() as d:
     chk("resumen: loci, positivos, features", (r["loci"], r["positivos"], r["features"])
         == (4, 2, len(matriz.FEATURES)), r)
     chk("y el sha256 del fichero", len(r["sha256"]) == 64, r)
+
+print("== 10. replica: ¿el locus del primario reaparece en el duplicado?")
+# Es la validación del diseño. El criterio es el mismo del etiquetado (semilla 5'
+# exacta, <=1 mm, +-3 nt) sobre un locus del duplicado que se SOLAPA; por
+# secuencia en cualquier lugar va aparte. Medido en gadmo: 71% de los positivos
+# contra 18% del resto en el lugar.
+with tempfile.TemporaryDirectory() as d:
+    d = pathlib.Path(d)
+    OTRO = "UCAGUAACUGGAAUCUGUCCCU"
+
+    def fila(rol, i, locus, may, y="0", reads=100):
+        return {"org": "gadmo", "rol": rol, "locus_id": f"gadmo_{rol}:locus_{i}", "locus": locus,
+                "mayoritario": may, "reads_yasma": reads, "y": y}
+
+    prim = [fila("primario", 1, "chr1:100-200", MIR, "1"),            # idéntico, solapado
+            fila("primario", 2, "chr1:300-400", MIR + "AA"),          # isomiR 3' (+2)
+            fila("primario", 3, "chr1:500-600", MIR[1:]),             # 5' corrido
+            fila("primario", 4, "chr1:700-800", OTRO),                # solapa otro RNA; OTRO está en chr2
+            fila("primario", 5, "chr1:900-1000", MIR),                # vecino: termina donde empieza
+            fila("primario", 6, "chr3:100-200", MIR),                 # mismo rango, otro cromosoma
+            fila("primario", 7, "chr1:20000-20100", MIR, "1"),        # dentro de un locus largo
+            fila("primario", 8, "chr1:1100-1200", MIR.replace("U", "T"))]  # en ADN
+    dup = [fila("duplicado", 1, "chr1:150-250", MIR, reads=500),
+           fila("duplicado", 2, "chr1:350-450", MIR),
+           fila("duplicado", 3, "chr1:520-580", MIR),
+           fila("duplicado", 4, "chr1:750-850", MIR),
+           fila("duplicado", 5, "chr2:100-200", OTRO),
+           fila("duplicado", 6, "chr1:1000-1050", MIR),
+           fila("duplicado", 7, "chr1:5000-30000", MIR),
+           fila("duplicado", 8, "chr1:1150-1160", MIR),
+           fila("duplicado", 9, "chr3:900-950", MIR)]
+    r = {f["locus_id"].split(":")[1]: f for f in matriz.replica(prim, dup)}
+    chk("idéntico y solapado: replica en el lugar", r["locus_1"]["rep_lugar"] == 1, r["locus_1"])
+    chk("y dice con qué locus y cuántos reads", r["locus_1"]["rep_locus"] == "gadmo_duplicado:locus_1"
+        and r["locus_1"]["rep_reads"] == 500, r["locus_1"])
+    chk("un isomiR 3' replica (el criterio del etiquetado)", r["locus_2"]["rep_lugar"] == 1, r["locus_2"])
+    chk("un 5' corrido no: es otro RNA", r["locus_3"]["rep_lugar"] == 0 and r["locus_3"]["rep_solapan"] == 1,
+        r["locus_3"])
+    chk("solapa un locus con otro RNA: no en el lugar", r["locus_4"]["rep_lugar"] == 0, r["locus_4"])
+    chk("pero sí por secuencia, que está en otro cromosoma", r["locus_4"]["rep_secuencia"] == 1, r["locus_4"])
+    chk("vecino que empieza donde el otro termina: no solapa (semiabierto)",
+        r["locus_5"]["rep_solapan"] == 0 and r["locus_5"]["rep_lugar"] == 0, r["locus_5"])
+    chk("mismo rango en otro cromosoma: no solapa", r["locus_6"]["rep_solapan"] == 0, r["locus_6"])
+    chk("adentro de un locus largo que empieza mucho antes: solapa",
+        r["locus_7"]["rep_lugar"] == 1 and r["locus_7"]["rep_locus"] == "gadmo_duplicado:locus_7", r["locus_7"])
+    chk("el mayoritario en ADN contra uno en U: replica igual", r["locus_8"]["rep_lugar"] == 1, r["locus_8"])
+    chk("sin coincidencia, rep_locus vacío", r["locus_3"]["rep_locus"] == "", r["locus_3"])
+
+    # La CLI: un fichero aparte, la matriz no se toca, y los guardias.
+    cols = matriz.META + matriz.FEATURES + matriz.ETIQUETA
+    base = {c: "0.5" for c in matriz.FEATURES}
+    mp, md = d / "gp.tsv", d / "gd.tsv"
+    matriz.escribir([dict(base, **f, nombre="n", hebra="+", sizecall="22", reads_bam=f["reads_yasma"],
+                          y_ref="", y_mm="", y_dlen="") for f in prim], mp, cols)
+    matriz.escribir([dict(base, **f, nombre="n", hebra="+", sizecall="22", reads_bam=f["reads_yasma"],
+                          y_ref="", y_mm="", y_dlen="") for f in dup], md, cols)
+    antes = mp.read_bytes()
+    ali = d / "alineamientos.tsv"
+    ali.write_text("# x\nproyecto\torg\trol\taccession\n"
+                   "gadmo_primario\tgadmo\tprimario\tGCF_1\ngadmo_duplicado\tgadmo\tduplicado\tGCF_1\n")
+    out = d / "rep.tsv"
+    rc, e, txt = capturar(matriz.main, ["replica", str(mp), str(md), "-o", str(out), "--alineamientos", str(ali)])
+    chk("sale 0", rc == 0 and e is None, (rc, e, txt))
+    cab = out.read_text().splitlines()[0].split("\t")
+    chk("con las columnas de REPLICA", cab == matriz.REPLICA, cab)
+    chk("una fila por locus del primario", len(out.read_text().splitlines()) == len(prim) + 1)
+    chk("la matriz queda igual byte a byte (su sha256 está en data/matrices.tsv)", mp.read_bytes() == antes)
+    chk("resume por etiqueta", "positivos (y=1)" in txt and "sin etiquetar (y=0)" in txt, txt)
+    chk("los dos positivos replican: 100.0%", "100.0%" in txt.split("positivos (y=1)")[1].splitlines()[0], txt)
+    chk("y por profundidad", "por profundidad" in txt and "50-200 reads" in txt, txt)
+    _, e, _ = capturar(matriz.main, ["replica", str(md), str(mp), "-o", str(out), "--alineamientos", str(ali)])
+    chk("al revés (duplicado primero) corta: la validación va del primario al duplicado",
+        e is not None and "esperaba rol primario" in str(e.code), repr(e))
+    ali.write_text("proyecto\torg\trol\taccession\n"
+                   "gadmo_primario\tgadmo\tprimario\tGCF_1\ngadmo_duplicado\tgadmo\tduplicado\tGCF_2\n")
+    _, e, _ = capturar(matriz.main, ["replica", str(mp), str(md), "-o", str(out), "--alineamientos", str(ali)])
+    chk("contra ensamblados distintos corta: las coordenadas no se comparan",
+        e is not None and "GCF_2" in str(e.code), repr(e))
+    rc, e, txt = capturar(matriz.main, ["replica", str(mp), str(md), "-o", str(out),
+                                        "--alineamientos", str(d / "no.tsv")])
+    chk("sin el registro de alineamientos sigue, pero avisa", rc == 0 and "no pude" in txt, txt)
+    otro_org = d / "po.tsv"
+    otro_org.write_text(md.read_text().replace("gadmo\tduplicado", "galga\tduplicado"))
+    _, e, _ = capturar(matriz.main, ["replica", str(mp), str(otro_org), "-o", str(out)])
+    chk("dos organismos distintos corta", e is not None and "mismo organismo" in str(e.code), repr(e))
+    # La réplica no es feature: nada de rep_ entra a exportar.
+    chk("ninguna columna de réplica es feature", not any(c.startswith("rep_") for c in matriz.FEATURES))
+    # Sin etiquetas (un organismo de aplicación): un solo grupo.
+    lineas = matriz.resumen_replica([dict(f, y="") for f in matriz.replica(prim, dup)])
+    chk("sin y, resume todos juntos", "todos (sin etiqueta)" in "\n".join(lineas), lineas)
+
+print("== 10b. §4b de 30_matriz: corre sobre los que tienen las dos matrices, y sube aparte")
+import json  # noqa: E402
+import shutil  # noqa: E402
+NB30 = RAIZ / "notebooks" / "30_matriz.ipynb"
+_c = ["".join(c["source"]) for c in json.loads(NB30.read_text())["cells"]
+      if c["cell_type"] == "code" and "REPLICADOS = sorted(" in "".join(c["source"])]
+chk("hay una sola celda §4b", len(_c) == 1, len(_c))
+C4B = _c[0] if _c else ""
+try:
+    exec(C4B, {})
+    e = None
+except Exception as x:  # noqa: BLE001
+    e = x
+chk("sin Configuración dice qué falta, no NameError", isinstance(e, RuntimeError) and "Configuración" in str(e),
+    repr(e))
+with tempfile.TemporaryDirectory() as d:
+    d = pathlib.Path(d)
+    drive = d / "drive"
+    for org, roles in (("gadmo", ("primario", "duplicado")), ("galga", ("primario",))):
+        for rol in roles:
+            (drive / "10_bam" / org).mkdir(parents=True, exist_ok=True)
+            (drive / "10_bam" / org / f"{rol}.bam").write_bytes(b"x")
+            (drive / "40_features" / org).mkdir(parents=True, exist_ok=True)
+            m = drive / "40_features" / org / f"{rol}.matriz.tsv"
+            filas = prim if rol == "primario" else dup
+            matriz.escribir([dict({c: "0.5" for c in matriz.FEATURES}, **dict(f, org=org,
+                             locus_id=f["locus_id"].replace("gadmo", org)), nombre="n", hebra="+",
+                             sizecall="22", reads_bam=1, y_ref="", y_mm="", y_dlen="") for f in filas],
+                            m, matriz.META + matriz.FEATURES + matriz.ETIQUETA)
+    antes = (drive / "40_features" / "gadmo" / "primario.matriz.tsv").read_bytes()
+    ns = {"matriz": matriz, "DRIVE": drive, "FEAT_DRIVE": drive / "40_features", "TRABAJO": d / "t",
+          "ORGANISMOS": RAIZ / "data" / "organismos.tsv", "CLON": RAIZ, "shutil": shutil}
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        exec(C4B, ns)
+    rep = drive / "40_features" / "gadmo" / "primario.replica.tsv"
+    chk("gadmo, que tiene las dos, queda en Drive aparte", rep.exists()
+        and rep.read_text().splitlines()[0].split("\t") == matriz.REPLICA)
+    chk("galga, con una sola, no", ns["REPLICADOS"] == ["gadmo"]
+        and not (drive / "40_features" / "galga" / "primario.replica.tsv").exists(), ns.get("REPLICADOS"))
+    chk("la matriz de Drive no se toca",
+        (drive / "40_features" / "gadmo" / "primario.matriz.tsv").read_bytes() == antes)
 
 print("== 9. con pysam y ViennaRNA: los adaptadores contra un BAM de verdad")
 try:

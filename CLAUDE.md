@@ -45,7 +45,7 @@ no el aporte de la tesis:
    pesado estilo ShortStack3)
 3. Anotación de loci con YASMA v1.1.1
 4. Features por locus (`scripts/matriz.py`, `docs/matriz.md`) → PU learning →
-   candidatos priorizados
+   candidatos priorizados → ¿reaparecen en el duplicado? (`matriz.py replica`)
 
 ## Dataset
 
@@ -342,6 +342,17 @@ probabilidad calibrada.
   vez de ~2.5 h, y sin tocar el proyecto de verdad: la muestra va a
   `proyectos/_muestras/`. §5d empuja la tabla. Banco en `test_trim.sh` 16-17,
   `test_align.sh` 10f2/10h y `test_de_quien.py` 12.
+- **rRNA y organelos se llevan entre el 12% y el 34% de los reads de una
+  matriz, y la proporción cambia de un experimento a otro.** Medido en las
+  primeras matrices: el scaffold del rDNA de `gadmo` (`NW_021964143.1`, su locus
+  más grande arranca en el 5.8S) junta el 24% de los reads del primario y el
+  34% del duplicado; el cloroplasto de `phypa` (`NC_005087.1`), el 12.5%; antes,
+  el mitocondrio de `sclsc` (`NC_035155.1`). Dos consecuencias pendientes de
+  decidir: esos loci van a aparecer arriba en cualquier ranking por expresión, y
+  el `log_rpm` de todo lo demás queda deprimido por una fracción que varía
+  entre experimentos y organismos. Lo que se propuso: marcar el locus por
+  secuencia de origen (organelo desde la cabecera del FASTA) y calcular el RPM
+  sin esos reads. Cambia una feature, así que es una decisión, no un arreglo.
 - **`cloro` primario es `ncRNA-Seq`**, no miRNA-Seq. Igual que `phypa`, hay que
   declararlo en métodos. (Que venga ya recortado está anotado arriba.)
 - **Re-estimado con datos, no con reglas de tres.** Con 3.4× más reads, las
@@ -639,6 +650,28 @@ probabilidad calibrada.
   nada); y **no** usar un umbral de identidad plano, porque el 5' define la
   semilla y es preciso mientras el 3' varía de rutina por isomiRs. El criterio
   va anclado en 5' con holgura en 3'.
+- **La réplica en el duplicado no puede exigir el mismo RNA mayoritario.**
+  `matriz.py replica` usa el criterio del etiquetado (semilla 5' exacta, ≤ 1
+  diferencia, ± 3 nt) sobre un locus del duplicado que se solapa, y se midió
+  antes de elegirlo: en `gadmo` replican así el **71% de los positivos contra el
+  18% del resto**, y con el mayoritario exacto los positivos bajaban al 58%,
+  porque el brazo dominante cambia entre experimentos (miR-199: 3p en uno, 5p en
+  el otro, mismo locus). Por secuencia en cualquier lugar da 79% contra 23%,
+  que separa peor (un tRF con siete copias "replica" siete veces): va como
+  columna aparte, `rep_secuencia`. Y la sensibilidad depende de la profundidad
+  —47% de los positivos con 50-200 reads, 81% con más de 10 000—, así que un
+  candidato poco expresado que no replica no está refutado. La réplica va a un
+  fichero aparte (`<org>/primario.replica.tsv`), nunca a la matriz.
+  **Del mismo trabajo salieron dos defectos en el código que comparte con el
+  etiquetado.** Entre maduros con la misma semilla ganaba el más parecido
+  **antes** de mirar los umbrales: uno exacto 4 nt más largo le ganaba a uno con
+  1 diferencia del mismo largo, y el locus quedaba sin etiquetar. En `gadmo` no
+  cambió ninguna etiqueta (198 y 172 positivos, re-etiquetadas las dos
+  matrices), pero en una familia grande puede. Y el índice no pasaba las
+  referencias a ADN: el etiquetado no lo sufría porque `leer_fasta` ya
+  convierte, pero un mayoritario en U de una matriz contra la consulta en T no
+  comparte ninguna semilla, y la primera medida de réplica dio **0.5% de los
+  positivos, sin ningún error**. Un 0.5% no es un resultado, es un bug.
 - **Un ensamblado se retira y nadie avisa.** Tres de los nueve tenían
   ensamblados que NCBI ya había marcado `suppressed`: GDDH13 v1.1
   (`GCF_002114115.1`, `maldo`), cgigas_uk_roslin_v1 (`GCF_902806645.1`, `maggi`)
@@ -1271,7 +1304,7 @@ Lo que necesita red va en otro lado:
 | recorte y alineamiento (los que entran) | Colab | `notebooks/20_alinear.ipynb` |
 | prueba 4N sobre una muestra, y su registro en `data/extremos.tsv` | Colab | §5c y §5d de `20_alinear.ipynb` (`align.sh prueba`) |
 | todos los que faltan, en cola | Colab | §8 de `20_alinear.ipynb` (`scripts/cola.py`) |
-| matriz de features (anotar, features, etiquetar, exportar, excel) | Colab | `notebooks/30_matriz.ipynb` (`scripts/matriz.py`) |
+| matriz de features (anotar, features, etiquetar, replica, exportar, excel) | Colab | `notebooks/30_matriz.ipynb` (`scripts/matriz.py`) |
 | empujar a git desde Colab | Colab | `scripts/colab_git.py` + un PAT en Secrets |
 | configurar rclone | máquina local | `docs/rclone.md` + `scripts/drive_check.sh` |
 | traer `.sra` para alinear | máquina local | `scripts/drive_pull.sh sra <org> --go` |
@@ -1300,7 +1333,7 @@ evitan que dos hagan el mismo proyecto. El techo es 4× y lo marca
 Todo corre sin red y en segundos. Antes de cada push:
 
 ```bash
-./tests/run_all.sh              # 28 bancos, 1173 chequeos, binarios falsos en el PATH
+./tests/run_all.sh              # 28 bancos, 1205 chequeos, binarios falsos en el PATH
 ./tests/mutar.py                # rompe el codigo y exige que algun banco grite
 ./scripts/check_docs.py         # lo que afirman los docs contra data/
 ./scripts/validate_notebooks.py # los .ipynb parsean y no hay duplicados
@@ -1311,7 +1344,7 @@ y `check_docs.py` dos más.
 
 **Un banco que pasa no prueba nada.** Prueba algo el día que se rompe lo que
 cubre y el banco se queja, y la única forma de saberlo es romper el código a
-propósito: eso es `tests/mutar.py`, 236 mutaciones que tienen que dar todas
+propósito: eso es `tests/mutar.py`, 244 mutaciones que tienen que dar todas
 `[OK]`. Un `[HUECO]` es un chequeo que falta; un `[VIEJA]` es una mutación cuyo
 patrón ya no existe, que tampoco prueba nada. Así aparecieron los dos huecos que
 ninguna otra cosa mostró — el veredicto de `perfil` que iba a la tabla sin estar
