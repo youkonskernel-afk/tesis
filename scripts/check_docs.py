@@ -68,6 +68,9 @@ CITAS_EXTERNAS = {
     "trim.py": "NateyJay/YASMA@v1.1.1",
     "generics.py": "NateyJay/YASMA@v1.1.1",
     "tradeoff.py": "NateyJay/YASMA@v1.1.1 — la anotacion de loci",
+    "smr_v4.3_default_db.fasta": "sortmerna/sortmerna release v4.3.4 (database.tar.gz) — la base de rRNA "
+                                 "de matriz.py origen; vive en Drive/40_features/rrna",
+    "database.tar.gz": "sortmerna/sortmerna release v4.3.4 — de donde sale la base de rRNA",
 }
 
 ORGS = ["rhirr", "sclsc", "cloro", "phypa", "prupe", "maldo", "gadmo", "galga",

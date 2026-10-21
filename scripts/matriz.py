@@ -3,6 +3,8 @@
 
     ./scripts/matriz.py anotar    <bam> <dir>                       yasma tradeoff sobre NUESTRO BAM
     ./scripts/matriz.py features  <dir> <bam> --org O --rol R --genoma G.fna -o M.tsv
+    ./scripts/matriz.py origen    <M.tsv> --genoma G.fna --rrna DB.fasta [-o M.tsv]
+                                                                    rRNA y organelos, y log_rpm sin ellos
     ./scripts/matriz.py etiquetar <M.tsv> <maduros.fa>... [-o M.tsv]
     ./scripts/matriz.py exportar  <M.tsv>... -o features.tsv        (lo que lee loo_cv.py)
     ./scripts/matriz.py excel     <M.tsv>... -o features.xlsx       para mirarlas, con diccionario
@@ -58,6 +60,9 @@ varía por isomiRs). Se guarda la mejor coincidencia con sus diferencias
 (y_ref, y_mm, y_dlen), así que medir la sensibilidad al umbral es releer la
 tabla, no volver a comparar.
 
+ORIGEN: qué loci son rRNA o de un organelo, y el log_rpm sin esos reads. Ver
+la sección de `origen` más abajo; `exportar` no acepta una matriz sin él.
+
 EXPORTAR solo saca los PRIMARIOS de los organismos de entrenamiento
 (set_modelo en data/organismos.tsv). El duplicado no entra nunca: es la
 validación independiente, y si entra deja de serlo.
@@ -66,6 +71,8 @@ import argparse
 import bisect
 import collections
 import csv
+import gzip
+import hashlib
 import math
 import os
 import pathlib
@@ -123,6 +130,7 @@ FEATURES = (
 META = ["org", "rol", "locus_id", "locus", "nombre", "hebra", "mayoritario", "sizecall",
         "reads_yasma", "reads_bam"]
 ETIQUETA = ["y", "y_ref", "y_mm", "y_dlen"]
+ORIGEN = ["origen", "log_rpm_yasma"]
 
 COMPLEMENTO = str.maketrans("ACGTN", "TGCAN")
 
@@ -364,6 +372,205 @@ def cmd_features(a):
               f"loci.txt. La regla de conteo es la de YASMA; si difiere, no se está mirando "
               f"lo mismo que YASMA miró (¿otro BAM?).")
     return 1 if distintos else 0
+
+
+# --------------------------------------------------------------------------
+# Origen: rRNA y organelos
+# --------------------------------------------------------------------------
+# Medido en las primeras matrices: el scaffold del rDNA de gadmo junta el 24% de
+# los reads del primario y el 34% del duplicado; el arreglo de rDNA de phypa
+# (NC_037272.2, unidades de ~10 kb en tándem) el 29%, y su cloroplasto otro 12%.
+# Esa fracción cambia de un experimento a otro, así que el RPM de todo lo demás
+# queda deprimido por algo que no tiene que ver con el locus. `origen` marca
+# cada locus (nuclear | rrna | organelo) y recalcula log_rpm sin esos reads.
+#
+# ORGANELO: la cabecera del FASTA ("Gadus morhua mitochondrion, complete
+# genome"). Es exacto. Le gana a rRNA: el 16S de la mitocondria es las dos cosas.
+#
+# rRNA: el RNA mayoritario comparte un 22-mer (cualquier hebra) con la base de
+# rRNA de SortMeRNA v4.3.4 (SILVA 16S/18S/23S/28S y Rfam 5S/5.8S), fijada por URL
+# y sha256 (RRNA_*). El 22 se midió:
+#
+#     k     gadmo prim   gadmo dup   phypa dup   positivos marcados
+#     18       28.3%       36.0%       35.4%            1
+#     20       26.0%       35.5%       28.8%            1
+#     22       25.7%       34.8%       27.6%            0
+#     24       25.4%        5.3%       27.5%            0
+#
+# Con 18 y 20 cae un miRNA conocido, y a 18 nt un 22-mer de un locus coincide
+# por azar con una base de 146 Mb con probabilidad del orden de 1e-3. Con 24 se
+# pierde el locus más grande del duplicado de gadmo, cuyo mayoritario mide 23.
+# El mayoritario ENTERO (sin k-mer) se perdía el 5.8S del primario de gadmo: el
+# scaffold del rDNA quedaba marcado en un 8% en vez de un 92%.
+#
+# Lo que NO hace: un mayoritario de menos de 22 nt nunca se marca, y lo que no
+# es el mayoritario de un locus (reads de rRNA fuera de los loci) no se descuenta.
+ORGANELO = ("mitochondri", "chloroplast", "plastid", "apicoplast", "kinetoplast")
+K_RRNA = 22
+RRNA_URL = "https://github.com/sortmerna/sortmerna/releases/download/v4.3.4/database.tar.gz"
+RRNA_TAR_SHA256 = "7bf684b9a0eb37e9b74c97e92f5a1f9acb9175f6fab03812d458da9049ce9660"
+RRNA_FASTA = "smr_v4.3_default_db.fasta"
+RRNA_FASTA_SHA256 = "50e80a1a2d1e8c4e2265d3d84c082f258166d4d8f628cd0956c04b15c5fc1a53"
+
+
+def _sha256(ruta):
+    h = hashlib.sha256()
+    with open(ruta, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def obtener_rrna(trabajo, drive, url=RRNA_URL, sha_tar=RRNA_TAR_SHA256,
+                 nombre=RRNA_FASTA, sha_fasta=RRNA_FASTA_SHA256):
+    """La base de rRNA verificada, en `trabajo`. La toma de `drive` si está y
+    coincide el sha256; si no, baja el .tar.gz de la release, lo verifica,
+    extrae la base y la deja también en `drive` para la próxima sesión. Una base
+    que no es la fijada no se usa: marcaría otros loci sin ningún error."""
+    import shutil  # noqa: PLC0415
+    import tarfile  # noqa: PLC0415
+    import urllib.request  # noqa: PLC0415
+    trabajo, drive = pathlib.Path(trabajo), pathlib.Path(drive)
+    trabajo.mkdir(parents=True, exist_ok=True)
+    local = trabajo / nombre
+    if local.exists() and _sha256(local) == sha_fasta:
+        return local
+    if (drive / nombre).exists():
+        shutil.copy2(drive / nombre, local)
+        if _sha256(local) == sha_fasta:
+            return local
+        print(f"AVISO: {drive / nombre} no coincide con el sha256 fijado: la bajo de nuevo")
+    tar = trabajo / pathlib.PurePosixPath(url).name
+    print(f"bajando la base de rRNA: {url}", flush=True)
+    urllib.request.urlretrieve(url, tar)
+    if _sha256(tar) != sha_tar:
+        raise SystemExit(f"{tar}: el sha256 no es el fijado ({sha_tar[:12]}...): no la uso")
+    with tarfile.open(tar) as t:
+        miembro = t.getmember(nombre)
+        with t.extractfile(miembro) as src, open(local, "wb") as dst:
+            shutil.copyfileobj(src, dst)
+    if _sha256(local) != sha_fasta:
+        raise SystemExit(f"{nombre}: el sha256 no es el fijado ({sha_fasta[:12]}...): no la uso")
+    drive.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(local, drive / nombre)
+    tar.unlink()
+    return local
+
+
+def cabeceras(genoma):
+    """{secuencia: descripción} de las líneas '>' de un FASTA (.fna o .fna.gz)."""
+    abrir = gzip.open if str(genoma).endswith(".gz") else open
+    out = {}
+    with abrir(genoma, "rt") as h:
+        for linea in h:
+            if linea.startswith(">"):
+                partes = linea[1:].strip().split(None, 1)
+                if partes:
+                    out[partes[0]] = partes[1] if len(partes) > 1 else ""
+    return out
+
+
+def organelos(cab):
+    """Las secuencias cuya descripción dice que son de un organelo."""
+    return {n for n, d in cab.items() if any(o in d.lower() for o in ORGANELO)}
+
+
+def marcar_rrna(mayoritarios, rutas_db, k=K_RRNA):
+    """Índices de los mayoritarios que comparten un k-mer (cualquier hebra) con
+    alguna secuencia de la base. Se indexan los k-mers de los mayoritarios, que
+    son pocos, y se recorre la base una vez."""
+    km = collections.defaultdict(set)
+    for i, may in enumerate(mayoritarios):
+        s = adn(may)
+        for q in (s, revcomp(s)):
+            for j in range(len(q) - k + 1):
+                km[q[j:j + k]].add(i)
+    marcados = set()
+    if not km:
+        return marcados
+
+    def recorrer(partes):
+        sec = adn("".join(partes))
+        for j in range(len(sec) - k + 1):
+            v = km.get(sec[j:j + k])
+            if v:
+                marcados.update(v)
+
+    for ruta in ([rutas_db] if isinstance(rutas_db, (str, pathlib.Path)) else rutas_db):
+        partes = []
+        with open(ruta) as h:
+            for linea in h:
+                if linea.startswith(">"):
+                    recorrer(partes)
+                    partes = []
+                else:
+                    partes.append(linea.strip())
+        recorrer(partes)
+    return marcados
+
+
+def denominador(filas):
+    """Los reads alineados que YASMA usó para el RPM (rpm = reads / alineados *
+    1e6, redondeado a 3 decimales). Sale de los loci con más reads, donde el
+    redondeo pesa menos; la mediana, por si alguno viene raro."""
+    est = []
+    for f in sorted(filas, key=lambda f: -int(f["reads_yasma"]))[:20]:
+        rpm = 10 ** float(f["log_rpm_yasma"]) - 1
+        if rpm > 0:
+            est.append(int(f["reads_yasma"]) * 1e6 / rpm)
+    if not est:
+        raise SystemExit("no puedo recuperar el denominador del RPM: ningún locus con RPM > 0")
+    est.sort()
+    return est[len(est) // 2]
+
+
+def aplicar_origen(filas, de_organelo, rrna):
+    """Agrega `origen` y recalcula log_rpm sin los reads de rRNA ni organelos.
+    El log_rpm de YASMA queda en log_rpm_yasma, y es de ahí que se recalcula:
+    correrlo dos veces da lo mismo. -> (denominador, reads descontados)"""
+    for i, f in enumerate(filas):
+        if "log_rpm_yasma" not in f or f["log_rpm_yasma"] in ("", None):
+            f["log_rpm_yasma"] = f["log_rpm"]
+        chrom = partir_locus(f["locus"])[0]
+        f["origen"] = "organelo" if chrom in de_organelo else ("rrna" if i in rrna else "nuclear")
+    n = denominador(filas)
+    e = sum(int(f["reads_yasma"]) for f in filas if f["origen"] != "nuclear")
+    # El denominador sale de un RPM redondeado, así que "todos" es casi todos:
+    # con más del 99.9% de rRNA y organelos no queda nada que normalizar.
+    if n - e < 1e-3 * n:
+        raise SystemExit(f"los reads de rRNA y organelos ({e}) no pueden ser todos los alineados ({n:.0f})")
+    for f in filas:
+        f["log_rpm"] = round(math.log10(int(f["reads_yasma"]) / (n - e) * 1e6 + 1), 6)
+    return n, e
+
+
+def cmd_origen(a):
+    cols, filas = leer_tsv(a.matriz)
+    if not filas:
+        raise SystemExit(f"{a.matriz}: la matriz está vacía")
+    cab = cabeceras(a.genoma)
+    chroms = {partir_locus(f["locus"])[0] for f in filas}
+    faltan = sorted(chroms - set(cab))
+    if faltan:
+        raise SystemExit(f"el genoma {a.genoma} no tiene {len(faltan)} secuencias de la matriz "
+                         f"({', '.join(faltan[:3])}...): no es el FASTA contra el que se alineó")
+    org_ids = organelos(cab)
+    rrna = marcar_rrna([f["mayoritario"] for f in filas], a.rrna, a.k)
+    n, e = aplicar_origen(filas, org_ids, rrna)
+    cols = [c for c in cols if c not in ORIGEN] + ORIGEN
+    escribir(filas, a.o or a.matriz, cols)
+    tot = sum(int(f["reads_yasma"]) for f in filas) or 1
+    print(f"{pathlib.Path(a.matriz).name}: {len(filas)} loci")
+    for o in ("nuclear", "rrna", "organelo"):
+        xs = [f for f in filas if f["origen"] == o]
+        print(f"  {o:9s} {len(xs):6d} loci  {100 * sum(int(f['reads_yasma']) for f in xs) / tot:5.1f}% "
+              "de los reads de los loci")
+    en_matriz = sorted(org_ids & chroms)
+    print(f"  organelos en el genoma: {', '.join(sorted(org_ids)) or 'ninguno'}"
+          + (f" (con loci: {', '.join(en_matriz)})" if en_matriz else ""))
+    print(f"  log_rpm sin rRNA ni organelos: denominador {n / 1e6:.1f} M -> {(n - e) / 1e6:.1f} M reads "
+          f"(x{n / (n - e):.2f})")
+    return 0
 
 
 # --------------------------------------------------------------------------
@@ -611,10 +818,13 @@ def exportar(rutas, organismos=RAIZ / "data" / "organismos.tsv"):
     salida, afuera, vistos = [], collections.Counter(), set()
     for ruta in rutas:
         cols, filas = leer_tsv(ruta)
-        faltan = [c for c in ["org", "rol", "locus_id", "y"] + FEATURES if c not in cols]
+        faltan = [c for c in ["org", "rol", "locus_id", "y", "origen"] + FEATURES if c not in cols]
         if faltan:
             raise SystemExit(f"{ruta}: faltan columnas {faltan}"
-                             + (" — ¿se etiquetó? (matriz.py etiquetar)" if "y" in faltan else ""))
+                             + (" — ¿se etiquetó? (matriz.py etiquetar)" if "y" in faltan else "")
+                             # Sin origen, su log_rpm es el de YASMA y el de las otras no:
+                             # mezclar las dos escalas en un mismo entrenamiento no avisa.
+                             + (" — ¿se corrió origen? (matriz.py origen, §2b)" if "origen" in faltan else ""))
         for f in filas:
             org, rol = f["org"], f["rol"]
             if sm.get(org) != "entrenamiento":
@@ -723,6 +933,12 @@ DICCIONARIO = (
         ("reads_yasma", "Reads del locus según loci.txt."),
         ("reads_bam", "Reads contados acá con la regla de YASMA. Tiene que ser igual a reads_yasma."),
     )]
+    + [("origen", c, d) for c, d in (
+        ("origen", "nuclear, rrna (el mayoritario comparte un 22-mer con la base de rRNA de "
+                   "SortMeRNA) u organelo (según la cabecera del FASTA)."),
+        ("log_rpm_yasma", "log10(RPM + 1) con el RPM de YASMA, sobre TODOS los reads alineados. "
+                          "log_rpm lo recalcula sin los reads de rRNA ni organelos."),
+    )]
     + [("etiqueta", c, d) for c, d in (
         ("y", "1 = el mayoritario coincide con un maduro de la base (positivo). "
               "0 = SIN ETIQUETAR, no negativo."),
@@ -733,7 +949,8 @@ DICCIONARIO = (
     + [("feature", c, d) for c, d in (
         ("log_largo", "log10(largo del locus + 1). Los loci de miRNA son cortos; los de siRNA, largos."),
         ("log_reads", "log10(reads + 1): abundancia."),
-        ("log_rpm", "log10(RPM + 1): abundancia normalizada por profundidad."),
+        ("log_rpm", "log10(RPM + 1): abundancia normalizada por profundidad, SIN contar los reads "
+                    "de loci de rRNA ni de organelos (ver origen)."),
         ("log_unicos", "log10(secuencias únicas + 1). Un miRNA tiene pocas; un siRNA, muchas."),
         ("complejidad", "Secuencias únicas por nt del locus (Complexity de YASMA)."),
         ("skew", "Fracción del read más abundante. Alta en miRNAs, que se procesan con precisión."),
@@ -808,7 +1025,7 @@ def excel(rutas, salida, organismos=RAIZ / "data" / "organismos.tsv"):
         hoja = f"{org}_{rol}"[:31]
         if hoja in {p[0] for p in proyectos}:
             raise SystemExit(f"dos matrices de {org}/{rol}: pasá una sola")
-        orden = META + [c for c in ETIQUETA if c in cols] + FEATURES
+        orden = META + [c for c in ORIGEN if c in cols] + [c for c in ETIQUETA if c in cols] + FEATURES
         proyectos.append((hoja, org, rol, orden, filas))
 
     wb = Workbook(write_only=True)
@@ -907,6 +1124,15 @@ def main(argv=None):
     p.add_argument("--flanco", type=int, default=FLANCO)
     p.add_argument("-o", required=True, type=pathlib.Path)
 
+    p = sub.add_parser("origen", help="rRNA y organelos, y log_rpm sin esos reads")
+    p.add_argument("matriz", type=pathlib.Path)
+    p.add_argument("--genoma", required=True, type=pathlib.Path,
+                   help="el FASTA contra el que se alineó (.fna o .fna.gz): sus cabeceras")
+    p.add_argument("--rrna", required=True, type=pathlib.Path, nargs="+",
+                   help=f"la base de rRNA ({RRNA_FASTA}, ver obtener_rrna)")
+    p.add_argument("--k", type=int, default=K_RRNA)
+    p.add_argument("-o", type=pathlib.Path)
+
     p = sub.add_parser("etiquetar", help="y por secuencia contra maduros")
     p.add_argument("matriz", type=pathlib.Path)
     p.add_argument("maduros", type=pathlib.Path, nargs="+")
@@ -938,7 +1164,7 @@ def main(argv=None):
         anotar(a.bam, a.dir, a.yasma)
         return 0
     return {"features": cmd_features, "etiquetar": cmd_etiquetar, "exportar": cmd_exportar,
-            "excel": cmd_excel, "replica": cmd_replica}[a.cmd](a)
+            "excel": cmd_excel, "replica": cmd_replica, "origen": cmd_origen}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -133,6 +133,70 @@ Si el locus reaparece en el duplicado. El duplicado es la validación
 independiente, y usarlo como señal la anula. Por eso la réplica (más abajo) va
 a un fichero aparte y no a la matriz.
 
+## Origen: rRNA y organelos, y el `log_rpm` sin ellos
+
+`matriz.py origen <M.tsv> --genoma G.fna --rrna DB.fasta` (§2b del notebook)
+marca cada locus como `nuclear`, `rrna` u `organelo`, y recalcula `log_rpm` sin
+los reads de esos loci. El `log_rpm` de YASMA queda en `log_rpm_yasma`, y el
+recálculo sale siempre de ahí: correrlo dos veces da el mismo fichero byte a
+byte. **`exportar` no acepta una matriz sin `origen`**: mezclaría en un mismo
+entrenamiento RPM con y sin rRNA, sin ningún aviso.
+
+**Por qué.** Medido en las primeras matrices:
+
+| | rRNA | organelo | el denominador del RPM baja |
+| :-- | --: | --: | --: |
+| `gadmo` primario | 25.7% | 0.2% | ×1.33 |
+| `gadmo` duplicado | 34.8% | 0.1% | ×1.47 |
+| `phypa` duplicado | 27.6% | 13.1% | ×1.62 |
+| `sclsc` duplicado | 2.2% | 5.7% | ×1.08 |
+
+La fracción cambia de un experimento a otro del mismo organismo (×1.33 contra
+×1.47 en `gadmo`), así que con el RPM de YASMA la abundancia de un locus
+dependía de cuánto rRNA traía la librería. Los positivos no se tocan: los 198 de
+`gadmo` primario salen `nuclear`.
+
+**Organelo**: la cabecera del FASTA dice `mitochondrion`, `chloroplast`,
+`plastid`, `apicoplast` o `kinetoplast`. Es exacto. Le gana a rRNA, porque el
+16S de una mitocondria es las dos cosas. `origen` nombra los organelos que
+encontró, para que se vea en la primera corrida: en `gadmo` es `NC_002081.1`, en
+`phypa` `NC_007945.1` y `NC_005087.1`, en `sclsc` `NC_035155.1`.
+
+**rRNA**: el RNA mayoritario comparte un 22-mer, en cualquier hebra, con la base
+de SortMeRNA v4.3.4 (`smr_v4.3_default_db.fasta`: SILVA 16S/18S/23S/28S y Rfam
+5S/5.8S, 74 mil secuencias). Se eligió midiendo:
+
+| k | gadmo prim | gadmo dup | phypa dup | positivos marcados |
+| --: | --: | --: | --: | --: |
+| 18 | 28.3% | 36.0% | 35.4% | 1 |
+| 20 | 26.0% | 35.5% | 28.8% | 1 |
+| **22** | **25.7%** | **34.8%** | **27.6%** | **0** |
+| 24 | 25.4% | 5.3% | 27.5% | 0 |
+
+- Con 18 y 20 cae un miRNA conocido. Además, a 18 nt un k-mer coincide por azar
+  con una base de 146 Mb con probabilidad del orden de 1e-3.
+- Con 24 se pierde el locus más grande del duplicado de `gadmo`, cuyo
+  mayoritario mide 23 nt.
+- Exigir el mayoritario **entero** dentro de la base se perdía el 5.8S del
+  primario de `gadmo`: el scaffold del rDNA quedaba marcado en un 8% en vez de un
+  92%.
+
+Lo que marca afuera del rDNA no es ruido: son copias de 18S y 28S en otros
+cromosomas (`UACGACCUCAGAUCAGACGAGACAACCCGCUGAA`, el inicio del 28S, en
+`NC_044049.1` de `gadmo`), y el arreglo en tándem de `phypa` en `NC_037272.2`.
+
+**El denominador** es el de YASMA (`rpm = reads / alineados × 1e6`, redondeado
+a 3 decimales en `loci.txt`), recuperado de los 20 loci con más reads, donde el
+redondeo pesa menos, y le resta los reads de los loci marcados. Lo que **no**
+descuenta: reads de rRNA que no son el mayoritario de ningún locus, y loci cuyo
+mayoritario mide menos de 22 nt.
+
+**La base** se baja una sola vez de la release de SortMeRNA
+(`database.tar.gz`, 237 MB), se verifica el sha256 del `.tar.gz` y el de la base
+extraída contra los fijados en `matriz.py` (`RRNA_*`), y queda en
+`Drive/40_features/rrna/`. Una base distinta marcaría otros loci sin ningún
+error, así que una que no coincide no se usa. Es data, no código: no va a git.
+
 ## Etiquetado
 
 Por secuencia, según `docs/positivos.md`: el RNA mayoritario contra los maduros
@@ -183,6 +247,8 @@ formato de `loo_cv.py`.
   - una feature viene vacía o NaN;
   - un `locus_id` se repite.
 - No exporta nada de `y_ref`, `y_mm` ni `y_dlen`: le darían la etiqueta al modelo.
+- Exige la columna `origen` (§2b): sin ella, el `log_rpm` de esa matriz sería
+  el de YASMA y el de las otras no.
 
 ## Réplica: ¿reaparece en el duplicado?
 
@@ -254,6 +320,7 @@ Va a Drive, no a git.
 | Lo que entra a `loo_cv.py` | `Drive/40_features/features_entrenamiento.tsv` |
 | Todas las matrices en Excel, para mirarlas | `Drive/40_features/features.xlsx` |
 | Réplica de cada locus del primario en el duplicado | `Drive/40_features/<org>/primario.replica.tsv` |
+| La base de rRNA de `origen` (SortMeRNA v4.3.4) | `Drive/40_features/rrna/smr_v4.3_default_db.fasta` |
 | Registro en git: qué matriz se armó | `data/matrices.tsv` (loci, positivos, features, **sha256**) |
 | Registro en git: de dónde salieron los positivos | `data/maduros.tsv` (fuente, URL, sha256) |
 

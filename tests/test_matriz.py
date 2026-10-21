@@ -289,11 +289,12 @@ print("== 8. exportar: solo primarios de entrenamiento, nunca el duplicado")
 with tempfile.TemporaryDirectory() as d:
     d = pathlib.Path(d)
     base = {c: "0.5" for c in matriz.FEATURES}
-    cols = matriz.META + matriz.FEATURES + matriz.ETIQUETA
+    cols = matriz.META + matriz.FEATURES + matriz.ETIQUETA + matriz.ORIGEN
 
     def matriz_de(nombre, org, rol, ys, **extra):
         filas = [dict(base, org=org, rol=rol, locus_id=f"{org}_{rol}:l{i}", y=y, y_ref="r" if y else "",
-                      y_mm=0, y_dlen=0, reads_yasma=1, reads_bam=1, **extra) for i, y in enumerate(ys)]
+                      y_mm=0, y_dlen=0, reads_yasma=1, reads_bam=1, origen="nuclear", log_rpm_yasma="0.5",
+                      **extra) for i, y in enumerate(ys)]
         matriz.escribir(filas, d / nombre, cols)
         return d / nombre
 
@@ -313,12 +314,20 @@ with tempfile.TemporaryDirectory() as d:
     chk("columnas: org, locus_id, y y las FEATURES, nada más", cab == ["org", "locus_id", "y"] + matriz.FEATURES,
         cab)
     chk("sin columnas que filtren la etiqueta (y_ref, y_mm...)", not any(c.startswith("y_") for c in cab))
+    chk("ni origen ni log_rpm_yasma: no son features", not any(c in cab for c in matriz.ORIGEN), cab)
     chk("avisa que con un organismo no mide transferencia", "menos de 3 organismos" in txt, txt)
     # sin etiquetar
     sin_y = d / "sin_y.tsv"
     matriz.escribir([dict(base, org="gadmo", rol="primario", locus_id="x")], sin_y, matriz.META + matriz.FEATURES)
     _, e, _ = capturar(matriz.exportar, [sin_y])
     chk("una matriz sin etiquetar corta y manda a etiquetar", e is not None and "etiquetar" in str(e.code),
+        repr(e))
+    # etiquetada pero sin origen: su log_rpm es el de YASMA y el de las otras no
+    sin_o = d / "sin_origen.tsv"
+    matriz.escribir([dict(base, org="gadmo", rol="primario", locus_id="x", y="1")], sin_o,
+                    matriz.META + matriz.FEATURES + matriz.ETIQUETA)
+    _, e, _ = capturar(matriz.exportar, [sin_o])
+    chk("una matriz sin origen corta y manda a correrlo", e is not None and "matriz.py origen" in str(e.code),
         repr(e))
     # NaN en una feature
     con_nan = matriz_de("nan.tsv", "gadmo", "primario", [1], )
@@ -444,7 +453,8 @@ with tempfile.TemporaryDirectory() as d:
             fila("primario", 5, "chr1:900-1000", MIR),                # vecino: termina donde empieza
             fila("primario", 6, "chr3:100-200", MIR),                 # mismo rango, otro cromosoma
             fila("primario", 7, "chr1:20000-20100", MIR, "1"),        # dentro de un locus largo
-            fila("primario", 8, "chr1:1100-1200", MIR.replace("U", "T"))]  # en ADN
+            fila("primario", 8, "chr1:1100-1200", MIR.replace("U", "T")),  # en ADN
+            fila("primario", 9, "chr1:1300-1400", MIR)]               # vecino del otro lado
     dup = [fila("duplicado", 1, "chr1:150-250", MIR, reads=500),
            fila("duplicado", 2, "chr1:350-450", MIR),
            fila("duplicado", 3, "chr1:520-580", MIR),
@@ -453,7 +463,8 @@ with tempfile.TemporaryDirectory() as d:
            fila("duplicado", 6, "chr1:1000-1050", MIR),
            fila("duplicado", 7, "chr1:5000-30000", MIR),
            fila("duplicado", 8, "chr1:1150-1160", MIR),
-           fila("duplicado", 9, "chr3:900-950", MIR)]
+           fila("duplicado", 9, "chr3:900-950", MIR),
+           fila("duplicado", 10, "chr1:1250-1300", MIR)]
     r = {f["locus_id"].split(":")[1]: f for f in matriz.replica(prim, dup)}
     chk("idéntico y solapado: replica en el lugar", r["locus_1"]["rep_lugar"] == 1, r["locus_1"])
     chk("y dice con qué locus y cuántos reads", r["locus_1"]["rep_locus"] == "gadmo_duplicado:locus_1"
@@ -466,6 +477,10 @@ with tempfile.TemporaryDirectory() as d:
     chk("vecino que empieza donde el otro termina: no solapa (semiabierto)",
         r["locus_5"]["rep_solapan"] == 0 and r["locus_5"]["rep_lugar"] == 0, r["locus_5"])
     chk("mismo rango en otro cromosoma: no solapa", r["locus_6"]["rep_solapan"] == 0, r["locus_6"])
+    # Del otro lado: el del duplicado termina donde empieza el del primario. Por
+    # el lado de arriba lo excluye la búsqueda binaria; por este, solo el filtro.
+    chk("vecino que termina donde el otro empieza: tampoco",
+        r["locus_9"]["rep_solapan"] == 0 and r["locus_9"]["rep_lugar"] == 0, r["locus_9"])
     chk("adentro de un locus largo que empieza mucho antes: solapa",
         r["locus_7"]["rep_lugar"] == 1 and r["locus_7"]["rep_locus"] == "gadmo_duplicado:locus_7", r["locus_7"])
     chk("el mayoritario en ADN contra uno en U: replica igual", r["locus_8"]["rep_lugar"] == 1, r["locus_8"])
@@ -556,6 +571,171 @@ with tempfile.TemporaryDirectory() as d:
         and not (drive / "40_features" / "galga" / "primario.replica.tsv").exists(), ns.get("REPLICADOS"))
     chk("la matriz de Drive no se toca",
         (drive / "40_features" / "gadmo" / "primario.matriz.tsv").read_bytes() == antes)
+
+print("== 11. origen: rRNA y organelos, y el log_rpm sin esos reads")
+# Medido en las primeras matrices: el rDNA de gadmo se lleva el 24-34% de los
+# reads y el de phypa el 29%, y la fracción cambia entre experimentos. Un RPM
+# que la cuenta queda deprimido por algo que no es del locus.
+import gzip  # noqa: E402
+import hashlib  # noqa: E402
+import tarfile  # noqa: E402
+import types  # noqa: E402
+with tempfile.TemporaryDirectory() as d:
+    d = pathlib.Path(d)
+    print("  -- 11a. cabeceras y organelos")
+    fna = d / "g.fna"
+    fna.write_text(">chr1 Gadus morhua chromosome 1\nACGT\n>chrM Gadus morhua Mitochondrion, complete genome\n"
+                   "ACGT\n>cp1 Physcomitrium patens chloroplast, complete genome\nAC\n>NW_1 unplaced genomic "
+                   "scaffold\nA\n>sola\nA\n")
+    with gzip.open(d / "g.fna.gz", "wt") as h:
+        h.write(fna.read_text())
+    cab = matriz.cabeceras(fna)
+    chk("lee las cabeceras", set(cab) == {"chr1", "chrM", "cp1", "NW_1", "sola"} and cab["sola"] == "", cab)
+    chk("también de un .fna.gz", matriz.cabeceras(d / "g.fna.gz") == cab)
+    chk("mitocondria (sin importar mayúsculas) y cloroplasto son organelos; un scaffold no",
+        matriz.organelos(cab) == {"chrM", "cp1"}, matriz.organelos(cab))
+
+    print("  -- 11b. rRNA: un 22-mer en común con la base, en cualquier hebra")
+    rnd = random.Random(11)
+    R1 = "".join(rnd.choice("ACGT") for _ in range(300))
+    R2 = "".join(rnd.choice("ACGT") for _ in range(300))
+    db = d / "rrna.fasta"
+    db.write_text(f">r1 18S\n{R1[:150].lower()}\n{R1[150:]}\n>r2 28S\n{R2.replace('T', 'U')}\n")
+    mays = [R1[10:35],                                   # 0: 25 nt de r1
+            matriz.revcomp(R1[100:124]),                 # 1: la otra hebra
+            R1[200:222],                                 # 2: 22 justos
+            R1[200:221],                                 # 3: 21: más corto que k, nunca
+            "".join(rnd.choice("ACGT") for _ in range(25)),  # 4: al azar
+            R2[50:75],                                   # 5: de un registro en U
+            R1[-11:] + R2[:11],                          # 6: cruza dos registros
+            R1[140:165].replace("T", "U")]               # 7: mayoritario en U, cruza el salto de línea
+    m = matriz.marcar_rrna(mays, db)
+    chk("marca 0, 1, 2, 5 y 7", m == {0, 1, 2, 5, 7}, sorted(m))
+    chk("un mayoritario de 21 nt no se marca con k=22", 3 not in m)
+    chk("un 22-mer que cruza dos registros no es rRNA", 6 not in m)
+
+    print("  -- 11c. el log_rpm se recalcula sin esos reads, y es idempotente")
+
+    def fila_o(i, chrom, reads, n=1e6):
+        rpm = round(reads / n * 1e6, 3)
+        return {"locus": f"{chrom}:{i * 100}-{i * 100 + 50}", "reads_yasma": str(reads),
+                "log_rpm": str(round(math.log10(rpm + 1), 6)), "mayoritario": "A" * 20}
+
+    filas = [fila_o(1, "chr1", 1000), fila_o(2, "chr1", 200000), fila_o(3, "chrM", 100000),
+             fila_o(4, "chr1", 5000)]
+    n, e = matriz.aplicar_origen(filas, {"chrM"}, {1, 2})
+    chk("el organelo le gana al rRNA", [f["origen"] for f in filas] == ["nuclear", "rrna", "organelo", "nuclear"],
+        [f["origen"] for f in filas])
+    chk("recupera el denominador de YASMA", abs(n - 1e6) < 1e6 * 1e-5, n)
+    chk("descuenta los reads de rRNA y organelos", e == 300000, e)
+    esperado = round(math.log10(1000 / 700000 * 1e6 + 1), 6)
+    chk("log_rpm con el denominador sin ellos", float(filas[0]["log_rpm"]) == esperado,
+        (filas[0]["log_rpm"], esperado))
+    chk("el de YASMA queda en log_rpm_yasma", filas[0]["log_rpm_yasma"] == str(round(math.log10(1001), 6)),
+        filas[0]["log_rpm_yasma"])
+    antes = [dict(f) for f in filas]
+    matriz.aplicar_origen(filas, {"chrM"}, {1, 2})
+    chk("dos veces da lo mismo", filas == antes)
+    todo = [fila_o(1, "chr1", 600000), fila_o(2, "chrM", 400000)]      # suman los alineados
+    _, e2, _ = capturar(matriz.aplicar_origen, todo, {"chrM"}, {0})
+    chk("si todo es rRNA u organelo, corta", e2 is not None and "no pueden ser todos" in str(e2.code), repr(e2))
+
+    print("  -- 11d. la CLI: columnas, etiqueta intacta, y el genoma tiene que ser el del alineamiento")
+    cols = matriz.META + matriz.FEATURES + matriz.ETIQUETA
+    base = {c: "0.5" for c in matriz.FEATURES}
+    mtz = d / "m.tsv"
+    filas_m = [dict(base, org="gadmo", rol="primario", locus_id=f"gadmo_primario:l{i}", locus=f["locus"],
+                    nombre="n", hebra="+", mayoritario=may, sizecall="22", reads_yasma=f["reads_yasma"],
+                    reads_bam=f["reads_yasma"], log_rpm=f["log_rpm_yasma"], y="1" if i == 0 else "0",
+                    y_ref="", y_mm="", y_dlen="")
+               for i, (f, may) in enumerate(zip(antes, [R1[10:35], R2[:30], "C" * 25, "G" * 25]))]
+    matriz.escribir(filas_m, mtz, cols)
+    rc, e, txt = capturar(matriz.main, ["origen", str(mtz), "--genoma", str(fna), "--rrna", str(db)])
+    cab_m = mtz.read_text().splitlines()[0].split("\t")
+    chk("sale 0", rc == 0 and e is None, (rc, e, txt[-300:]))
+    chk("agrega origen y log_rpm_yasma al final", cab_m[-2:] == matriz.ORIGEN, cab_m[-4:])
+    chk("y no pierde la etiqueta", all(c in cab_m for c in matriz.ETIQUETA))
+    _, filas_o = matriz.leer_tsv(mtz)
+    chk("marca por el mayoritario y por la cabecera",
+        [f["origen"] for f in filas_o] == ["rrna", "rrna", "organelo", "nuclear"], [f["origen"] for f in filas_o])
+    chk("resume por origen y nombra los organelos", "rrna" in txt and "organelos en el genoma: chrM, cp1" in txt,
+        txt)
+    otro = d / "otro.fna"
+    otro.write_text(">chrX algo\nA\n")
+    _, e, _ = capturar(matriz.main, ["origen", str(mtz), "--genoma", str(otro), "--rrna", str(db)])
+    chk("un genoma sin las secuencias de la matriz corta", e is not None and "no es el FASTA" in str(e.code),
+        repr(e))
+    chk("el diccionario del Excel explica origen y log_rpm_yasma",
+        {"origen", "log_rpm_yasma"} <= {c for _, c, _ in matriz.DICCIONARIO})
+
+    print("  -- 11e. la base de rRNA: fijada por sha256, de Drive o de la release")
+    contenido = b">r\nACGT\n"
+    (d / "src").mkdir()
+    (d / "src" / "db.fasta").write_bytes(contenido)
+    tgz = d / "src" / "database.tar.gz"
+    with tarfile.open(tgz, "w:gz") as t:
+        t.add(d / "src" / "db.fasta", arcname="db.fasta")
+    sha_t = hashlib.sha256(tgz.read_bytes()).hexdigest()
+    sha_f = hashlib.sha256(contenido).hexdigest()
+    url = tgz.as_uri()
+    kw = dict(nombre="db.fasta", sha_tar=sha_t, sha_fasta=sha_f)
+    tr, dr = d / "trabajo", d / "drive"
+    loc = matriz.obtener_rrna(tr, dr, url=url, **kw)
+    chk("la baja, la verifica y la extrae", loc.read_bytes() == contenido)
+    chk("la deja en Drive para la próxima", (dr / "db.fasta").read_bytes() == contenido)
+    chk("y no deja el .tar.gz en el disco", not (tr / "database.tar.gz").exists())
+    chk("la segunda vez no baja nada", matriz.obtener_rrna(tr, dr, url="file:///no/existe", **kw) == loc)
+    (tr / "db.fasta").unlink()
+    chk("sin copia local, la toma de Drive", matriz.obtener_rrna(tr, dr, url="file:///no/existe", **kw).exists())
+    _, e, _ = capturar(matriz.obtener_rrna, d / "t2", d / "d2", url=url, nombre="db.fasta",
+                       sha_tar="0" * 64, sha_fasta=sha_f)
+    chk("un .tar.gz que no es el fijado no se usa", e is not None and "no la uso" in str(e.code), repr(e))
+    chk("ni llega a Drive", not (d / "d2" / "db.fasta").exists())
+    (dr / "db.fasta").write_bytes(b">r\nTTTT\n")
+    (tr / "db.fasta").unlink()
+    r, e, txt = capturar(matriz.obtener_rrna, tr, dr, url=url, **kw)
+    chk("si la de Drive no coincide, la baja de nuevo y avisa", e is None and r.read_bytes() == contenido
+        and "AVISO" in txt and (dr / "db.fasta").read_bytes() == contenido, (e, txt))
+
+    print("  -- 11f. §2b de 30_matriz: corre donde falta y sube a Drive")
+    _c = ["".join(c["source"]) for c in json.loads(NB30.read_text())["cells"]
+          if c["cell_type"] == "code" and "RRNA = matriz.obtener_rrna(" in "".join(c["source"])]
+    chk("hay una sola celda §2b", len(_c) == 1, len(_c))
+    C2B = _c[0] if _c else ""
+    try:
+        exec(C2B, {})
+        e = None
+    except Exception as x:  # noqa: BLE001
+        e = x
+    chk("sin Configuración dice qué falta, no NameError", isinstance(e, RuntimeError)
+        and "Configuración" in str(e), repr(e))
+    drive = d / "drive2"
+    for rol, con_origen in (("primario", False), ("duplicado", True)):
+        (drive / "10_bam" / "gadmo").mkdir(parents=True, exist_ok=True)
+        (drive / "10_bam" / "gadmo" / f"{rol}.bam").write_bytes(b"x")
+        (drive / "40_features" / "gadmo").mkdir(parents=True, exist_ok=True)
+        fm = [dict(f, rol=rol, locus_id=f["locus_id"].replace("primario", rol)) for f in filas_m]
+        if con_origen:
+            fm = [dict(f, origen="nuclear", log_rpm_yasma=f["log_rpm"]) for f in fm]
+        matriz.escribir(fm, drive / "40_features" / "gadmo" / f"{rol}.matriz.tsv",
+                        cols + (matriz.ORIGEN if con_origen else []))
+    ya = (drive / "40_features" / "gadmo" / "duplicado.matriz.tsv").read_bytes()
+    falso = types.SimpleNamespace(**{k: getattr(matriz, k) for k in dir(matriz) if not k.startswith("__")})
+    falso.obtener_rrna = lambda trabajo, drive_: db
+    pedidos = []
+    ns = {"matriz": falso, "DRIVE": drive, "FEAT_DRIVE": drive / "40_features", "TRABAJO": d / "t3",
+          "ORGANISMOS": RAIZ / "data" / "organismos.tsv", "shutil": shutil,
+          "fasta_de": lambda org: pedidos.append(org) or fna}
+    (d / "t3").mkdir()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        exec(C2B, ns)
+    cab2 = (drive / "40_features" / "gadmo" / "primario.matriz.tsv").read_text().splitlines()[0].split("\t")
+    chk("la que no tenía origen ahora lo tiene, en Drive", "origen" in cab2, cab2[-3:])
+    chk("la que ya lo tenía no se toca", (drive / "40_features" / "gadmo" / "duplicado.matriz.tsv").read_bytes()
+        == ya)
+    chk("pide el genoma una vez por organismo", pedidos == ["gadmo"], pedidos)
+    chk("y avisa que hay que volver a exportar", "§4" in buf.getvalue(), buf.getvalue()[-300:])
 
 print("== 9. con pysam y ViennaRNA: los adaptadores contra un BAM de verdad")
 try:

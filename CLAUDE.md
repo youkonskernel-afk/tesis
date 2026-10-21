@@ -344,15 +344,22 @@ probabilidad calibrada.
   `test_align.sh` 10f2/10h y `test_de_quien.py` 12.
 - **rRNA y organelos se llevan entre el 12% y el 34% de los reads de una
   matriz, y la proporción cambia de un experimento a otro.** Medido en las
-  primeras matrices: el scaffold del rDNA de `gadmo` (`NW_021964143.1`, su locus
-  más grande arranca en el 5.8S) junta el 24% de los reads del primario y el
-  34% del duplicado; el cloroplasto de `phypa` (`NC_005087.1`), el 12.5%; antes,
-  el mitocondrio de `sclsc` (`NC_035155.1`). Dos consecuencias pendientes de
-  decidir: esos loci van a aparecer arriba en cualquier ranking por expresión, y
-  el `log_rpm` de todo lo demás queda deprimido por una fracción que varía
-  entre experimentos y organismos. Lo que se propuso: marcar el locus por
-  secuencia de origen (organelo desde la cabecera del FASTA) y calcular el RPM
-  sin esos reads. Cambia una feature, así que es una decisión, no un arreglo.
+  primeras matrices: el rDNA de `gadmo` (sobre todo el scaffold
+  `NW_021964143.1`) junta el 26% de los reads del primario y el 35% del
+  duplicado; el arreglo en tándem de `phypa` (`NC_037272.2`) el 28%, y su
+  cloroplasto otro 13%. Con el RPM de YASMA, la abundancia de un locus dependía
+  de cuánto rRNA traía la librería: el denominador baja ×1.33 en el primario de
+  `gadmo` y ×1.47 en el duplicado. **Resuelto con `matriz.py origen`** (§2b de
+  `30_matriz`): marca cada locus `nuclear`, `rrna` u `organelo` y recalcula
+  `log_rpm` sin esos reads; el de YASMA queda en `log_rpm_yasma`. Organelo sale
+  de la cabecera del FASTA; rRNA, de un 22-mer del mayoritario en común con la
+  base de SortMeRNA v4.3.4, fijada por sha256. El 22 se midió: con 18 o 20 cae un
+  miRNA conocido, con 24 se pierde el locus más grande del duplicado de `gadmo`
+  (23 nt), y exigiendo el mayoritario entero el scaffold del rDNA quedaba
+  marcado en un 8% y no en un 92%. Ningún positivo de `gadmo` sale marcado.
+  **`exportar` no acepta una matriz sin `origen`**, así que las matrices que ya
+  están en Drive necesitan §2b y después §4 otra vez. Detalle en
+  `docs/matriz.md`.
 - **`cloro` primario es `ncRNA-Seq`**, no miRNA-Seq. Igual que `phypa`, hay que
   declararlo en métodos. (Que venga ya recortado está anotado arriba.)
 - **Re-estimado con datos, no con reglas de tres.** Con 3.4× más reads, las
@@ -1304,7 +1311,7 @@ Lo que necesita red va en otro lado:
 | recorte y alineamiento (los que entran) | Colab | `notebooks/20_alinear.ipynb` |
 | prueba 4N sobre una muestra, y su registro en `data/extremos.tsv` | Colab | §5c y §5d de `20_alinear.ipynb` (`align.sh prueba`) |
 | todos los que faltan, en cola | Colab | §8 de `20_alinear.ipynb` (`scripts/cola.py`) |
-| matriz de features (anotar, features, etiquetar, replica, exportar, excel) | Colab | `notebooks/30_matriz.ipynb` (`scripts/matriz.py`) |
+| matriz de features (anotar, features, origen, etiquetar, replica, exportar, excel) | Colab | `notebooks/30_matriz.ipynb` (`scripts/matriz.py`) |
 | empujar a git desde Colab | Colab | `scripts/colab_git.py` + un PAT en Secrets |
 | configurar rclone | máquina local | `docs/rclone.md` + `scripts/drive_check.sh` |
 | traer `.sra` para alinear | máquina local | `scripts/drive_pull.sh sra <org> --go` |
@@ -1333,7 +1340,7 @@ evitan que dos hagan el mismo proyecto. El techo es 4× y lo marca
 Todo corre sin red y en segundos. Antes de cada push:
 
 ```bash
-./tests/run_all.sh              # 28 bancos, 1205 chequeos, binarios falsos en el PATH
+./tests/run_all.sh              # 28 bancos, 1242 chequeos, binarios falsos en el PATH
 ./tests/mutar.py                # rompe el codigo y exige que algun banco grite
 ./scripts/check_docs.py         # lo que afirman los docs contra data/
 ./scripts/validate_notebooks.py # los .ipynb parsean y no hay duplicados
@@ -1344,7 +1351,7 @@ y `check_docs.py` dos más.
 
 **Un banco que pasa no prueba nada.** Prueba algo el día que se rompe lo que
 cubre y el banco se queja, y la única forma de saberlo es romper el código a
-propósito: eso es `tests/mutar.py`, 244 mutaciones que tienen que dar todas
+propósito: eso es `tests/mutar.py`, 256 mutaciones que tienen que dar todas
 `[OK]`. Un `[HUECO]` es un chequeo que falta; un `[VIEJA]` es una mutación cuyo
 patrón ya no existe, que tampoco prueba nada. Así aparecieron los dos huecos que
 ninguna otra cosa mostró — el veredicto de `perfil` que iba a la tabla sin estar
