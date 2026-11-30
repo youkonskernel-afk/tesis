@@ -169,6 +169,12 @@ def leer_loci(ruta):
     return filas
 
 
+def pico_bytes(ru_maxrss, plataforma=sys.platform):
+    """ru_maxrss en bytes. getrusage(2) lo da en KiB en Linux y en BYTES en macOS:
+    multiplicar siempre por 1024 reportaba en un Mac un pico 1024 veces mayor."""
+    return ru_maxrss if plataforma == "darwin" else ru_maxrss * 1024
+
+
 def anotar(bam, d, yasma="yasma", parche=None):
     """yasma tradeoff sobre el BAM, parado adentro de -o (la trampa de rutas de
     YASMA: guarda rutas relativas y las abre desde el CWD).
@@ -190,7 +196,7 @@ def anotar(bam, d, yasma="yasma", parche=None):
     print("$ " + " ".join(cmd), flush=True)
     p = subprocess.Popen(cmd, cwd=d)
     _, st, ru = os.wait4(p.pid, 0)
-    rc, pico = os.waitstatus_to_exitcode(st), ru.ru_maxrss * 1024
+    rc, pico = os.waitstatus_to_exitcode(st), pico_bytes(ru.ru_maxrss)
     if rc in (-9, 137):
         raise SystemExit(f"yasma tradeoff se quedó sin memoria (SIGKILL, rc={rc}) tras llegar a "
                          f"{pico/1e9:.1f} GB: este proyecto necesita una máquina con más RAM")

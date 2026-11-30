@@ -17,7 +17,7 @@
 # organismo y rol, con un @RG por corrida.
 #
 # Variables: PROY_DIR, GENOMES_DIR, BAM_DIR, MANIFEST, EXTREMOS_TSV, CORES,
-# MAX_MULTI, MAX_RANDOM, UNIQUE_LOCALITY, OFFRATE, FORZAR.
+# MAX_MULTI, MAX_RANDOM, UNIQUE_LOCALITY, OFFRATE, FORZAR, MEMINFO.
 #
 # POR QUE `yasma align` Y NO UN BOWTIE PROPIO
 # Hasta que se leyo el codigo de v1.1.1, este repo daba por hecho que `yasma
@@ -276,11 +276,28 @@ ram_gb_de() {  # bases -> GB con un decimal
   awk -v b="$1" -v k="$B_POR_BASE" 'BEGIN { printf "%.1f", b*k/1073741824 }'
 }
 
-# Lo que el kernel dice que hay disponible ahora mismo, en GB. Vacio si no se
-# puede saber (macOS, contenedor sin /proc): quien llama no chequea y lo dice.
+# Lo que el sistema dice que hay disponible ahora mismo, en GB. Vacio si no se
+# puede saber (contenedor sin /proc ni vm_stat): quien llama no chequea y lo dice.
+#
+# Linux: MemAvailable de /proc/meminfo. macOS no tiene /proc: ahi se estima con
+# vm_stat, sumando las paginas libres, inactivas y especulativas —lo que el
+# sistema entrega sin quitarle memoria a nadie— por el tamaño de pagina que
+# vm_stat dice en su primera linea (16384 en Apple Silicon, 4096 en Intel). Es
+# conservador: macOS ademas comprime memoria y usa swap, asi que pasarse en un
+# Mac suele ser ir lento, no morir. Pero el orden de magnitud es el que importa
+# para galga, y sin esto `plan` en un Mac no decia nada.
+# MEMINFO es variable para que el banco pueda simular un Mac en Linux.
+MEMINFO="${MEMINFO:-/proc/meminfo}"
 ram_libre_gb() {
-  [[ -r /proc/meminfo ]] || return 0
-  awk '/^MemAvailable:/ { printf "%.1f", $2/1048576; exit }' /proc/meminfo
+  if [[ -r "$MEMINFO" ]]; then
+    awk '/^MemAvailable:/ { printf "%.1f", $2/1048576; exit }' "$MEMINFO"
+  elif command -v vm_stat >/dev/null; then
+    vm_stat 2>/dev/null | awk '
+      /page size of/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+$/) ps = $i }
+      /^Pages (free|inactive|speculative):/ { v = $NF; gsub(/[^0-9]/, "", v); n += v }
+      END { if (ps > 0 && n > 0) printf "%.1f", n * ps / 1073741824 }'
+  fi
+  return 0
 }
 
 # --- estado del recorte y del alineamiento ------------------------------------
@@ -512,7 +529,7 @@ cmd_correr() {
     # arriba del log, que es donde se lo busca despues.
     n_bases=$(bases_de "$fna"); ram_pide=$(ram_gb_de "$n_bases"); ram_hay=$(ram_libre_gb)
     if [[ -z "$ram_hay" ]]; then
-      echo "   RAM: pide ~${ram_pide} GB (no pude leer /proc/meminfo para comparar)"
+      echo "   RAM: pide ~${ram_pide} GB (no pude saber cuánta hay libre: ni /proc/meminfo ni vm_stat)"
     elif awk -v p="$ram_pide" -v h="$ram_hay" 'BEGIN{exit !(p > h)}'; then
       echo "   RAM: pide ~${ram_pide} GB y hay ${ram_hay} GB libres — ESTO SE VA A QUEDAR SIN MEMORIA" >&2
       echo "        son $B_POR_BASE B por base de $acc ($n_bases bases), casi todo unique_d" >&2

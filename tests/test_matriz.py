@@ -239,6 +239,12 @@ sys.exit(rc)
     chk("si no anotó ningún locus, corta", e is not None and "ningún locus" in str(e.code), repr(e))
     del os.environ["RC"], os.environ["FILAS"]
 
+print("== 6b. la memoria pico: ru_maxrss es KiB en Linux y bytes en macOS")
+# Multiplicar siempre por 1024 daba en un Mac un pico 1024 veces mayor: un
+# tradeoff de 2 GB se reportaba como 2 TB.
+chk("Linux: KiB -> bytes", matriz.pico_bytes(2_000_000, "linux") == 2_048_000_000)
+chk("macOS: ya viene en bytes", matriz.pico_bytes(2_000_000_000, "darwin") == 2_000_000_000)
+
 print("== 7. etiquetar: semilla exacta, holgura en 3', sin correr el 5'")
 MIR = "UGGAAUGUAAAGAAGUAUGUAU"  # 22
 maduros = [("gmo-Mir-1", matriz.adn(MIR)), ("gmo-Mir-1-b", matriz.adn(MIR[:12] + "CC" + MIR[14:]))]

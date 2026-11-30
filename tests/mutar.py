@@ -182,6 +182,15 @@ MUTACIONES = [
     # tiene una `fna` propia, daba 0.0 en todas las filas. Un número igual.
     ("align: bases_de vuelve a una sola local (plan da 0.0)", "scripts/align.sh",
      [('  local fna="$1"\n  local cache="$fna.bases"', '  local fna="$1" cache="$fna.bases"')]),
+    # En un Mac no hay /proc/meminfo: sin vm_stat, plan no dice cuanta RAM hay
+    # ni NO ENTRA EN RAM, que es lo que decide si galga entra.
+    ("align: en macOS la RAM libre deja de salir de vm_stat", "scripts/align.sh",
+     [('  elif command -v vm_stat >/dev/null; then', '  elif false; then')]),
+    ("align: vm_stat sin el tamaño de pagina", "scripts/align.sh",
+     [('printf "%.1f", n * ps / 1073741824', 'printf "%.1f", n * 4096 / 1073741824')]),
+    ("matriz: la memoria pico vuelve a multiplicar por 1024 en macOS", "scripts/matriz.py",
+     [('    return ru_maxrss if plataforma == "darwin" else ru_maxrss * 1024',
+       '    return ru_maxrss * 1024')]),
     # --- yasma_parche.py ---
     # Un parche que aplica a ciegas sobre una version que cambio es peor que no
     # tenerlo: no falla ruidosamente, deja el fuente en cualquier estado.

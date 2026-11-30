@@ -57,6 +57,25 @@ trap fin EXIT
 T0=$SECONDS
 
 paso "1. herramientas: que estén y que ARRANQUEN"
+# bash >= 4: trim.sh, align.sh y drive_check.sh usan arreglos asociativos y
+# mapfile. macOS trae bash 3.2 en /bin/bash, y con ese trim.sh muere en su
+# primera declaracion (`declare -A`). El del entorno es 5.x.
+if (( BASH_VERSINFO[0] >= 4 )); then ok "bash ${BASH_VERSION%%(*}"
+else mal "bash ${BASH_VERSION}: hace falta 4 o más (en Mac: micromamba install -n srna2 -c conda-forge bash, y el entorno activado)"; fi
+# Los scripts dan por sentado coreutils, y en un Mac las herramientas de BSD
+# fallan distinto o callan: sin sha256sum align.sh no verifica el genoma, sin
+# nproc CORES cae a 1. El grep de macOS dice "GNU compatible", de ahi el
+# patron exacto.
+for b in sha256sum nproc; do
+  command -v "$b" >/dev/null && ok "$b" || mal "$b: no está (en Mac: micromamba install -n srna2 -c conda-forge coreutils)"
+done
+if [[ "$(uname -s)" == Darwin ]]; then
+  for par in "awk:^GNU Awk" "sed:(GNU sed)" "grep:(GNU grep)"; do
+    b=${par%%:*}
+    if "$b" --version 2>/dev/null | head -1 | grep -q -- "${par#*:}"; then ok "$b es el de GNU"
+    else mal "$b es el de macOS (BSD): micromamba install -n srna2 -c conda-forge gawk sed grep"; fi
+  done
+fi
 for b in yasma cutadapt bowtie bowtie-build fasterq-dump latf-load kar python3; do
   command -v "$b" >/dev/null && ok "$b" || mal "$b: no está en el PATH (¿activaste el entorno? micromamba activate srna2)"
 done

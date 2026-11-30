@@ -152,7 +152,8 @@ def correr(pypath, bam, d, extra):
         p = subprocess.Popen(cmd, cwd=d, env=env, stdout=h, stderr=subprocess.STDOUT)
         st, ru = esperar(p, d / "salida.txt")
     rc = os.waitstatus_to_exitcode(st)
-    return rc, time.time() - t, ru.ru_maxrss * 1024
+    import matriz  # noqa: PLC0415  (KiB en Linux, bytes en macOS: matriz.pico_bytes)
+    return rc, time.time() - t, matriz.pico_bytes(ru.ru_maxrss)
 
 
 def normalizar(texto, raiz, nombre):

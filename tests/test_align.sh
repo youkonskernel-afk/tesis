@@ -405,6 +405,36 @@ _ram=$(awk '$1=="aa_primario"{print $5}' <<<"$S")
 [[ "$_ram" == "20.0" ]] && ok "y es el de este genoma (20.0 GB por el .fai)" \
   || mal "y es el de este genoma (esperaba 20.0, dijo '$_ram')"
 notiene "sin variables sin definir" "unbound variable" "$S"
+
+echo "== 10c2. en un Mac no hay /proc/meminfo: la RAM libre sale de vm_stat"
+# Sin esto, plan en un Mac no decia cuanta RAM hay ni NO ENTRA EN RAM, que es
+# justo lo que decide si galga entra. Salida de vm_stat con el formato de
+# macOS: tamaño de pagina en la primera linea, cuentas con punto final.
+# libres + inactivas + especulativas = 327680 paginas x 16384 B = 5.0 GB.
+mkdir -p "$TMP/mac"
+cat > "$TMP/mac/vm_stat" <<'VM'
+#!/usr/bin/env bash
+cat <<'X'
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                              100000.
+Pages active:                            400000.
+Pages inactive:                          200000.
+Pages speculative:                        27680.
+Pages throttled:                              0.
+Pages wired down:                        150000.
+Pages purgeable:                          12345.
+"Translation faults":                 987654321.
+Pages stored in compressor:              300000.
+X
+VM
+chmod +x "$TMP/mac/vm_stat"
+S=$(PATH="$TMP/mac:$PATH" MEMINFO="$TMP/no_hay_meminfo" corre plan)
+tiene "dice la RAM libre"        "RAM libre  : 5.0 GB"  "$S"
+_fila=$(awk '$1=="aa_primario"' <<<"$S")
+tiene "y con el genoma de 20 GB, no entra" "NO ENTRA EN RAM" "$_fila"
+# Sin /proc/meminfo ni vm_stat (un contenedor raro): no inventa un numero.
+S=$(PATH="$TMP/bin_sin_vm:$PATH" MEMINFO="$TMP/no_hay_meminfo" corre plan)
+notiene "sin vm_stat no inventa la RAM" "RAM libre" "$S"
 rm -f "$GEN/aa/GCF_TEST.1.fna.fai"
 
 echo "== 10d. ledger: una sesión nueva NO borra lo que alinearon las anteriores"
