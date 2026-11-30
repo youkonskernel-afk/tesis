@@ -403,6 +403,19 @@ def _limpiar(proy_dir, bam_dir, genomes, org, rol, sigue_org):
         shutil.rmtree(genomes / org, ignore_errors=True)
 
 
+def rutas_locales(env, raiz):
+    """(genomes, proyectos, bams) con las mismas reglas que ruta_local() y
+    ruta_proyectos() de _drive_lib.sh: LOCAL_ROOT o la raiz del repo, y
+    GENOMES_DIR/PROY_DIR/BAM_DIR encima. Antes se ignoraba LOCAL_ROOT: con la
+    data fuera del repo, la cola copiaba el genoma a <repo>/genomes y align.sh
+    lo buscaba en $LOCAL_ROOT/genomes. Un `or` y no un default de get(): una
+    variable vacia vale lo mismo que no definida, como ${VAR:-x} en bash."""
+    base = pathlib.Path(env.get('LOCAL_ROOT') or raiz)
+    return (pathlib.Path(env.get('GENOMES_DIR') or base / 'genomes'),
+            pathlib.Path(env.get('PROY_DIR') or base / 'proyectos'),
+            pathlib.Path(env.get('BAM_DIR') or base / 'bams'))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -413,10 +426,12 @@ def main():
     a = ap.parse_args()
     raiz = pathlib.Path(__file__).resolve().parent.parent
     env = dict(os.environ)
+    genomes, proy_dir, bam_dir = rutas_locales(env, raiz)
+    # Y se las pasa explicitas a trim.sh y align.sh: que no dependa de que los
+    # dos lados resuelvan igual.
+    env.update(GENOMES_DIR=str(genomes), PROY_DIR=str(proy_dir), BAM_DIR=str(bam_dir))
     res = correr_cola(clon=raiz, drive=a.drive, env=env,
-                      genomes=env.get('GENOMES_DIR', raiz / 'genomes'),
-                      proy_dir=env.get('PROY_DIR', raiz / 'proyectos'),
-                      bam_dir=env.get('BAM_DIR', raiz / 'bams'),
+                      genomes=genomes, proy_dir=proy_dir, bam_dir=bam_dir,
                       max_horas=a.max_horas, empujar=a.empujar, solo=a.solo)
     return 1 if res['fallados'] else 0
 

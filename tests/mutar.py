@@ -323,6 +323,10 @@ MUTACIONES = [
     ("cola: sube un BAM que no verifica", "scripts/cola.py",
      [("    if rc != 0:\n        return False, 'el BAM no paso",
        "    if False:\n        return False, 'el BAM no paso")]),
+    # Con la data fuera del repo, la cola copiaba el genoma a <repo>/genomes y
+    # align.sh lo buscaba en $LOCAL_ROOT/genomes.
+    ("cola: vuelve a ignorar LOCAL_ROOT", "scripts/cola.py",
+     [("    base = pathlib.Path(env.get('LOCAL_ROOT') or raiz)", "    base = pathlib.Path(raiz)")]),
     ("cola: no saltea lo que no entra en RAM", "scripts/cola.py",
      [("if ram_b is not None and c['ram_b']", "if False and c['ram_b']")]),
     ("cola: rehace lo que ya esta en Drive", "scripts/cola.py",

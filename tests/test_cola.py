@@ -264,6 +264,38 @@ with tempfile.TemporaryDirectory() as d:
     chk("con lo que dijo align.sh a la vista", "sha256 NO coincide" in out7, out7[-600:])
     chk("y no se alinea", "align.sh correr" not in log7, log7)
 
+print("== 12. las rutas locales son las de _drive_lib.sh, LOCAL_ROOT incluido")
+# Con la data fuera del repo (LOCAL_ROOT), la cola copiaba el genoma a
+# <repo>/genomes y align.sh lo buscaba en $LOCAL_ROOT/genomes. Se compara
+# contra lo que responde el propio _drive_lib.sh, no contra una copia de su regla.
+import subprocess  # noqa: E402
+
+
+# Hermetico: si la terminal de quien corre el banco ya exporta alguna de estas,
+# el caso "sin nada" compararia cosas distintas.
+_LIMPIO = {k: v for k, v in os.environ.items()
+           if k not in ("LOCAL_ROOT", "GENOMES_DIR", "PROY_DIR", "BAM_DIR")}
+
+
+def drive_lib(env_extra):
+    r = subprocess.run(
+        ["bash", "-c", f'. "{RAIZ}/scripts/_drive_lib.sh"; ruta_local genomas; '
+                       'ruta_proyectos; ruta_local bam'],
+        capture_output=True, text=True, env=dict(_LIMPIO, **env_extra))
+    return tuple(pathlib.Path(l) for l in r.stdout.split())
+
+
+for nombre, env_x in (("sin nada: la raiz del repo", {}),
+                      ("con LOCAL_ROOT", {"LOCAL_ROOT": "/datos/tesis"}),
+                      ("con LOCAL_ROOT vacio, como ${VAR:-x}", {"LOCAL_ROOT": ""})):
+    py = cola.rutas_locales(dict(_LIMPIO, **env_x), RAIZ)
+    sh = drive_lib(env_x)
+    chk(f"{nombre}: igual que _drive_lib.sh", py == sh, f"{py} vs {sh}")
+py = cola.rutas_locales({"LOCAL_ROOT": "/datos", "GENOMES_DIR": "/g", "PROY_DIR": "",
+                         "BAM_DIR": "/b"}, RAIZ)
+chk("GENOMES_DIR y BAM_DIR mandan; PROY_DIR vacío cae a LOCAL_ROOT",
+    py == (pathlib.Path("/g"), pathlib.Path("/datos/proyectos"), pathlib.Path("/b")), py)
+
 print()
 if FALLAS:
     print(f"{FALLAS} fallas")
