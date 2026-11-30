@@ -394,6 +394,18 @@ tiene "y plan trae la columna"    "RAM_GB"                     "$S"
 _ram=$(awk '$1=="aa_primario"{print $5}' <<<"$S")
 [[ "$_ram" =~ ^[0-9]+([.][0-9]+)?$ ]] && ok "y cada fila trae el número ($_ram)" \
   || mal "y cada fila trae el número (dijo '$_ram')"
+# Y que el número sea el de este genoma. Un formato válido no alcanza: plan
+# llamaba a bases_de con una `local` que se expandía antes de asignarse, y daba
+# 0.0 en todas las filas —que es un número— con un "unbound variable" en stderr.
+# Con el genoma de 20 nt del banco, 0.0 es además el valor correcto, así que
+# hace falta un .fai que declare un ensamblado grande: 2^31 bases x 10 B = 20.0.
+printf 'chr1\t2147483648\t6\t20\t21\n' > "$GEN/aa/GCF_TEST.1.fna.fai"
+S=$(corre plan)
+_ram=$(awk '$1=="aa_primario"{print $5}' <<<"$S")
+[[ "$_ram" == "20.0" ]] && ok "y es el de este genoma (20.0 GB por el .fai)" \
+  || mal "y es el de este genoma (esperaba 20.0, dijo '$_ram')"
+notiene "sin variables sin definir" "unbound variable" "$S"
+rm -f "$GEN/aa/GCF_TEST.1.fna.fai"
 
 echo "== 10d. ledger: una sesión nueva NO borra lo que alinearon las anteriores"
 # En Colab la VM es efimera: cada sesion tiene UN proyecto en PROY_DIR. Si el

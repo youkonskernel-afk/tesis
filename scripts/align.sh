@@ -245,7 +245,12 @@ cmd_fasta() {
 # una vez y guardando el resultado al lado: es un fichero de 10 bytes y el
 # genoma no cambia sin cambiar de sha256.
 bases_de() {
-  local fna="$1" cache="$fna.bases"
+  # Dos `local` y no uno: bash expande "$fna.bases" ANTES de asignar fna, asi
+  # que en una sola linea leia la `fna` de quien llama. genoma y correr tienen
+  # una con la misma ruta y andaban de casualidad; plan no tiene ninguna, y con
+  # set -u la columna RAM_GB salia 0.0 en todas las filas.
+  local fna="$1"
+  local cache="$fna.bases"
   if [[ -s "$fna.fai" ]]; then awk -F'\t' '{s+=$2} END{print s+0}' "$fna.fai"; return; fi
   if [[ -s "$cache" ]]; then cat "$cache"; return; fi
   awk '!/^>/ { s += length($0) } END { print s+0 }' "$fna" > "$cache"

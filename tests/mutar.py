@@ -178,6 +178,10 @@ MUTACIONES = [
        '    n_bases=0; ram_pide=0; ram_hay=""; if false; then')]),
     ("align: plan pierde la columna de RAM", "scripts/align.sh",
      [("%10d %10d %7s  %s\\n' \"${org}_${rol}\"", "%10d %10d %.0s  %s\\n' \"${org}_${rol}\"")]),
+    # Una sola `local` expande "$fna.bases" antes de asignar fna: plan, que no
+    # tiene una `fna` propia, daba 0.0 en todas las filas. Un número igual.
+    ("align: bases_de vuelve a una sola local (plan da 0.0)", "scripts/align.sh",
+     [('  local fna="$1"\n  local cache="$fna.bases"', '  local fna="$1" cache="$fna.bases"')]),
     # --- yasma_parche.py ---
     # Un parche que aplica a ciegas sobre una version que cambio es peor que no
     # tenerlo: no falla ruidosamente, deja el fuente en cualquier estado.
