@@ -1313,6 +1313,25 @@ probabilidad calibrada.
   escenario lo encontraba igual y daba 2 fallas falsas. En la sesión de
   desarrollo no hay rclone, y por eso nunca se vio. Ahora ese escenario corre
   con un `PATH` que tiene solo lo que el script usa antes de mirar rclone.
+- **macOS no es Linux, y los scripts dan Linux por sentado.** El dueño del
+  proyecto trabaja en un Mac (desde 2026-11-30), y ahí:
+  **bash es 3.2** —`trim.sh` hace `declare -A` en su primera declaración y
+  muere—; `awk`, `sed` y `grep` son de BSD, y no hay `sha256sum` ni `nproc`
+  —sin `nproc`, `CORES` cae a 1—. El entorno `srna2` de Mac trae `bash
+  coreutils gawk sed grep findutils` de conda-forge y, activado, los tapa:
+  comprobado que en `osx-arm64` se instalan con su nombre normal. **Y el grep de
+  macOS dice "GNU compatible"**, así que `humo.sh` busca `(GNU grep)` exacto.
+  Además: no hay `/proc/meminfo` —`align.sh` estima la RAM libre con `vm_stat`
+  (libres + inactivas + especulativas × página; `MEMINFO` es variable para que
+  el banco simule un Mac)—, y **`ru_maxrss` viene en bytes y no en KiB**:
+  multiplicar siempre por 1024 daba picos de TB (`matriz.pico_bytes`). Pasarse
+  de RAM en un Mac no da `Killed`: comprime y usa swap, y va lento. Lo que se
+  verificó sin un Mac: el entorno resuelve en `osx-arm64` desde macOS 11 y en
+  `osx-64` desde 10.15 con las mismas versiones que en Linux (dry-run con
+  `--platform` y `CONDA_OVERRIDE_OSX`), los paquetes traen `latf-load`, `kar`,
+  `fasterq-dump` y `bowtie-align-s`, y con el juego GNU del Mac pasan los 28
+  bancos y la prueba de humo. **En un Mac de verdad no se corrió nada**: lo
+  primero es `tests/humo.sh`. Guía: `docs/guia_local.md`.
 - **`fasterq-dump` sin `-t`** crea temporales en el CWD; llegaron a 109 GB.
 - **Al matar el pipeline**: matar también `bowtie-align-s`, `fastp`,
   `fasterq-dump` y `samtools`, o quedan huérfanos escribiendo el mismo BAM.
@@ -1337,7 +1356,7 @@ Lo que necesita red va en otro lado:
 | todos los que faltan, en cola | Colab | §8 de `20_alinear.ipynb` (`scripts/cola.py`) |
 | matriz de features (anotar, features, origen, etiquetar, replica, exportar, excel) | Colab | `notebooks/30_matriz.ipynb` (`scripts/matriz.py`) |
 | empujar a git desde Colab | Colab | `scripts/colab_git.py` + un PAT en Secrets |
-| instalar y trabajar en local, y troubleshooting | máquina local | `docs/guia_local.md` |
+| instalar y trabajar en local (Mac), y troubleshooting | máquina local | `docs/guia_local.md` |
 | ¿la instalación local corre el pipeline? | máquina local | `tests/humo.sh` (~40 s, herramientas reales) |
 | configurar rclone | máquina local | `docs/rclone.md` + `scripts/drive_check.sh` |
 | traer `.sra` para alinear | máquina local | `scripts/drive_pull.sh sra <org> --go` |
@@ -1366,14 +1385,14 @@ evitan que dos hagan el mismo proyecto. El techo es 4× y lo marca
 Todo corre sin red y en segundos. Antes de cada push:
 
 ```bash
-./tests/run_all.sh              # 28 bancos, 1233-1247 chequeos, binarios falsos en el PATH
+./tests/run_all.sh              # 28 bancos, 1242-1256 chequeos, binarios falsos en el PATH
 ./tests/mutar.py                # rompe el codigo y exige que algun banco grite
 ./scripts/check_docs.py         # lo que afirman los docs contra data/
 ./scripts/validate_notebooks.py # los .ipynb parsean y no hay duplicados
 ```
 
-`run_all.sh` da 1233 chequeos sin pysam ni ViennaRNA, 1244 con el entorno
-`srna2` y 1247 si además se define `YASMA_PYTHON`: los que necesitan
+`run_all.sh` da 1242 chequeos sin pysam ni ViennaRNA, 1253 con el entorno
+`srna2` y 1256 si además se define `YASMA_PYTHON`: los que necesitan
 herramientas reales se saltean y lo dicen.
 
 **Y en una máquina con el entorno instalado, `./tests/humo.sh`.** Los bancos
@@ -1385,13 +1404,15 @@ sintéticos (`tests/humo_datos.py`) y los pasa por `trim.sh`, `align.sh`,
 instalación está rota" de "los datos son raros". No está en `run_all.sh` a
 propósito, porque aquel corre en cualquier máquina. En su primera corrida
 encontró el `RAM_GB 0.0` de `align.sh plan` (ver la trampa de `local`).
+En un Mac además exige bash ≥ 4 y awk/sed/grep/coreutils de GNU (ver la trampa
+de macOS).
 
 Los bancos encontraron **diez bugs** que ninguna lectura del código había visto,
 y `check_docs.py` dos más.
 
 **Un banco que pasa no prueba nada.** Prueba algo el día que se rompe lo que
 cubre y el banco se queja, y la única forma de saberlo es romper el código a
-propósito: eso es `tests/mutar.py`, 257 mutaciones que tienen que dar todas
+propósito: eso es `tests/mutar.py`, 261 mutaciones que tienen que dar todas
 `[OK]`. Un `[HUECO]` es un chequeo que falta; un `[VIEJA]` es una mutación cuyo
 patrón ya no existe, que tampoco prueba nada. Así aparecieron los dos huecos que
 ninguna otra cosa mostró — el veredicto de `perfil` que iba a la tabla sin estar
