@@ -130,7 +130,14 @@ notiene "y no sigue chequeando" "80_sra/"            "$S"
 
 echo "== 7. sin rclone, dice como instalarlo"
 rm "$TMP/bin/rclone"
-S=$(corre); RC=$?
+# No con `corre`: su PATH hereda el de la maquina, y en una maquina configurada
+# para trabajar —la de cualquiera que use drive_pull.sh— rclone SI esta
+# instalado. El escenario "sin rclone" lo encontraba igual y daba 2 fallas
+# falsas en run_all.sh. Aca el PATH trae solo lo que drive_check.sh usa antes
+# de mirar rclone; si eso cambia, este escenario se pone rojo y lo dice.
+mkdir -p "$TMP/sin_rclone"
+for _b in dirname; do ln -sf "$(command -v "$_b")" "$TMP/sin_rclone/$_b"; done
+S=$(env PATH="$TMP/bin:$TMP/sin_rclone" "$BASH" "$RAIZ/scripts/drive_check.sh" 2>&1); RC=$?
 [[ $RC -ne 0 ]] && ok "exit != 0" || mal "exit != 0 (rc=$RC)"
 tiene "lo dice"            "no esta en el PATH"  "$S"
 tiene "y como instalarlo"  "rclone.org/install.sh" "$S"
