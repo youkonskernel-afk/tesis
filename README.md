@@ -30,6 +30,8 @@ data/organismos.tsv       9 organismos × (primario + duplicado) — spec del da
 data/genomas.tsv          ensamblado por organismo, con estado de verificación
 data/srr_manifest_r1.tsv  169 corridas de la ronda anterior (referencia)
 data/DRIVE.md             índice de Drive: qué hay, dónde, con qué ID
+docs/guia.md              resumen del estado, conceptos y comandos (y su .pdf)
+docs/guia_local.md        instalar y trabajar en una máquina propia, y troubleshooting (y su .pdf)
 docs/positivos.md         cómo se arma el conjunto positivo y por qué
 docs/yasma.md             qué consume YASMA, qué decide, y cómo pinearlo
 docs/rclone.md            configurar rclone para Drive, paso a paso
@@ -55,6 +57,7 @@ scripts/colab_git.py      commitea y empuja a GitHub desde Colab
 scripts/check_docs.py     cruza lo que afirman los docs contra data/
 tests/                    bancos de prueba, con binarios falsos en el PATH
 tests/mutar.py            rompe el código y exige que algún banco grite
+tests/humo.sh             el pipeline de punta a punta con herramientas reales (~40 s)
 CLAUDE.md                 regla de ubicación + trampas conocidas
 ```
 

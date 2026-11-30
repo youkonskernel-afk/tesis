@@ -1089,6 +1089,12 @@ probabilidad calibrada.
   en git. El destino sale del `origin` del clon y no de una URL cableada: con la
   URL cableada, cualquier clon empujaba al repo de verdad apenas hubiera un
   `GITHUB_TOKEN` en el entorno. Las celdas arrancan con `REVISAR_PRIMERO = True`.
+  **Y pasó, con rastro en GitHub:** `main` y `master` del repo no tienen el
+  proyecto. Son 2 commits cada una del 2026-09-23 que salieron de los bancos:
+  `main` lleva "con token y origin local" de `test_colab_git.py`, y `master` los
+  organismos falsos `aa`/`bb` de `test_celda4.py`. La rama por defecto, la que
+  baja `git clone`, es `claude/github-google-drive-setup-cwapri`. Nadie las
+  borró: es decisión del dueño del repo.
   **Y ningún §6 de `20_alinear` empujó nunca, porque no había `GITHUB_TOKEN`
   en los Secrets.** `REVISAR_PRIMERO = True` no necesita token, así que el
   hueco no se vio hasta el primer `False`: cuatro proyectos alineados y en
@@ -1289,6 +1295,24 @@ probabilidad calibrada.
   horas de alineamiento. Ahora corre `rclone check --one-way` contra el remoto y
   se niega si falta algo, salvo para `sra` y `genomas`, donde Drive es la fuente
   y la copia local es descartable.
+- **`local a="$1" b="$a.x"` lee la `a` de AFUERA, no la que se acaba de
+  asignar.** bash expande todos los argumentos de `local` antes de ejecutarlo.
+  En `align.sh`, `bases_de` hacía `local fna="$1" cache="$fna.bases"`: `genoma`
+  y `correr` tienen una `fna` propia con la misma ruta y andaban de casualidad;
+  `plan` no tiene ninguna, y con `set -u` la columna `RAM_GB` salía **0.0 en
+  todas las filas** —y nunca `NO ENTRA EN RAM`— con un `unbound variable` en
+  stderr. El banco no lo vio porque exigía "un número", y 0.0 lo es; con el
+  genoma de 20 nt del banco era además el valor correcto. Lo encontró la
+  primera corrida con herramientas reales (`tests/humo.sh`). Ahora son dos
+  `local`, y el banco pone un `.fai` de 2^31 bases y exige 20.0. **Al escribir
+  bash: una variable que depende de otra va en su propio `local`.**
+- **Un banco que hereda el `PATH` de la máquina prueba la máquina, no el
+  script.** `test_drive_check.sh` §7 ("sin rclone, dice cómo instalarlo")
+  agregaba sus binarios falsos **delante** del `PATH` real, así que en cualquier
+  máquina con rclone instalado —o sea, toda máquina que use `drive_pull.sh`— el
+  escenario lo encontraba igual y daba 2 fallas falsas. En la sesión de
+  desarrollo no hay rclone, y por eso nunca se vio. Ahora ese escenario corre
+  con un `PATH` que tiene solo lo que el script usa antes de mirar rclone.
 - **`fasterq-dump` sin `-t`** crea temporales en el CWD; llegaron a 109 GB.
 - **Al matar el pipeline**: matar también `bowtie-align-s`, `fastp`,
   `fasterq-dump` y `samtools`, o quedan huérfanos escribiendo el mismo BAM.
@@ -1313,6 +1337,8 @@ Lo que necesita red va en otro lado:
 | todos los que faltan, en cola | Colab | §8 de `20_alinear.ipynb` (`scripts/cola.py`) |
 | matriz de features (anotar, features, origen, etiquetar, replica, exportar, excel) | Colab | `notebooks/30_matriz.ipynb` (`scripts/matriz.py`) |
 | empujar a git desde Colab | Colab | `scripts/colab_git.py` + un PAT en Secrets |
+| instalar y trabajar en local, y troubleshooting | máquina local | `docs/guia_local.md` |
+| ¿la instalación local corre el pipeline? | máquina local | `tests/humo.sh` (~40 s, herramientas reales) |
 | configurar rclone | máquina local | `docs/rclone.md` + `scripts/drive_check.sh` |
 | traer `.sra` para alinear | máquina local | `scripts/drive_pull.sh sra <org> --go` |
 | recorte | máquina local | `scripts/trim.sh plan/correr/verificar/rehacer` |
@@ -1340,18 +1366,32 @@ evitan que dos hagan el mismo proyecto. El techo es 4× y lo marca
 Todo corre sin red y en segundos. Antes de cada push:
 
 ```bash
-./tests/run_all.sh              # 28 bancos, 1242 chequeos, binarios falsos en el PATH
+./tests/run_all.sh              # 28 bancos, 1233-1247 chequeos, binarios falsos en el PATH
 ./tests/mutar.py                # rompe el codigo y exige que algun banco grite
 ./scripts/check_docs.py         # lo que afirman los docs contra data/
 ./scripts/validate_notebooks.py # los .ipynb parsean y no hay duplicados
 ```
+
+`run_all.sh` da 1233 chequeos sin pysam ni ViennaRNA, 1244 con el entorno
+`srna2` y 1247 si además se define `YASMA_PYTHON`: los que necesitan
+herramientas reales se saltean y lo dicen.
+
+**Y en una máquina con el entorno instalado, `./tests/humo.sh`.** Los bancos
+prueban la lógica con binarios falsos, así que no dicen si cutadapt, bowtie,
+sra-tools, YASMA y ViennaRNA están, se entienden entre sí y tienen los parches.
+La prueba de humo arma tres `.sra` de verdad (`latf-load` + `kar`) con datos
+sintéticos (`tests/humo_datos.py`) y los pasa por `trim.sh`, `align.sh`,
+`matriz.py` y `loo_cv.py`, en un directorio aparte. Sirve para separar "la
+instalación está rota" de "los datos son raros". No está en `run_all.sh` a
+propósito, porque aquel corre en cualquier máquina. En su primera corrida
+encontró el `RAM_GB 0.0` de `align.sh plan` (ver la trampa de `local`).
 
 Los bancos encontraron **diez bugs** que ninguna lectura del código había visto,
 y `check_docs.py` dos más.
 
 **Un banco que pasa no prueba nada.** Prueba algo el día que se rompe lo que
 cubre y el banco se queja, y la única forma de saberlo es romper el código a
-propósito: eso es `tests/mutar.py`, 256 mutaciones que tienen que dar todas
+propósito: eso es `tests/mutar.py`, 257 mutaciones que tienen que dar todas
 `[OK]`. Un `[HUECO]` es un chequeo que falta; un `[VIEJA]` es una mutación cuyo
 patrón ya no existe, que tampoco prueba nada. Así aparecieron los dos huecos que
 ninguna otra cosa mostró — el veredicto de `perfil` que iba a la tabla sin estar

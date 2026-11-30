@@ -51,6 +51,9 @@ figures/
 proyectos/
 trim/
 tmp/
+# La carpeta de trabajo de la matriz en local (docs/guia_local.md §3.8):
+# anotaciones de YASMA y matrices que van a Drive, no a git.
+trabajo/
 
 # Logs y ruido
 *.log
