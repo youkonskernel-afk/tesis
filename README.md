@@ -32,7 +32,7 @@ data/srr_manifest_r1.tsv  169 corridas de la ronda anterior (referencia)
 data/DRIVE.md             índice de Drive: qué hay, dónde, con qué ID
 docs/guia.md              resumen del estado, conceptos y comandos (y su .pdf)
 docs/guia_local.md        instalar y trabajar en tu Mac (y en Linux), y troubleshooting (y su .pdf)
-docs/guia_filtrado_R.md   guía para programar en R el QC de librerías, la horquilla y los tiers (y su .pdf)
+docs/guia_filtrado_R.md   guía paso a paso para construir en R el filtrado y la clasificación de loci (y su .pdf)
 docs/guia_mutar.md        reparar las mutaciones viejas de tests/mutar.py y leer sus huecos (y su .pdf)
 docs/positivos.md         cómo se arma el conjunto positivo y por qué
 docs/yasma.md             qué consume YASMA, qué decide, y cómo pinearlo
