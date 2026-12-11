@@ -107,18 +107,28 @@ Si lo versionas con git, entran `R/`, `tests/`, `config/`, `externos/`, `run_all
 
 Instala R **arm64 desde CRAN** (el `.pkg` de <https://cran.r-project.org/bin/macosx/>), no el de conda: Bioconductor y renv se llevan mejor con el R oficial. Antes, `xcode-select --install` para tener compilador.
 
+**Antes de `renv::init()`, R tiene que estar parado en la carpeta del proyecto.** renv toma como proyecto el directorio de trabajo. Si es tu carpeta personal, recorre todo el Mac (`~/Library`, cachés del navegador, scripts de otros proyectos), avisa de miles de ficheros y te ofrece instalar lo que usan esos scripts. En `~` renv se niega a inicializar salvo con `force = TRUE`: no lo fuerces.
+
+1. RStudio → *File → New Project… → New Directory → New Project*, con nombre `filtrado`, **sin** marcar *Use renv with this project* (lo inicializas tú, con Bioconductor). Desde entonces, abrir el proyecto deja la sesión parada ahí.
+2. En la consola de ese proyecto, `getwd()` tiene que terminar en `/filtrado`. Recién entonces:
+
 ```r
 install.packages("renv")
-renv::init(bioconductor = TRUE)   # proyecto aislado, con Bioconductor fijado
+renv::init(bioconductor = TRUE)      # reinicia la sesión dentro del proyecto
 install.packages(c("BiocManager", "dplyr", "tidyr", "readr", "readxl", "purrr", "stringr",
                    "yaml", "checkmate", "testthat", "processx", "digest",
                    "sessioninfo", "poibin"))
 BiocManager::install(c("GenomicRanges", "GenomeInfoDb", "rtracklayer",
                        "txdbmaker", "GenomicFeatures", "Rsamtools",
                        "GenomicAlignments", "Biostrings", "pwalign"))
+renv::settings$snapshot.type("all")  # ver abajo
 renv::snapshot()
-BiocManager::version()            # anótala en registro/versiones.txt
+BiocManager::version()               # anótala en registro/versiones.txt
 ```
+
+`snapshot.type("all")`: por defecto renv anota en `renv.lock` solo los paquetes que **usa** el código del proyecto, y al principio no hay código, así que el lockfile saldría casi vacío. Con `"all"` anota todo lo instalado en la librería del proyecto, que es aislada: lo que instalaste para esto. El costo es que también queda lo que instales para probar y no uses.
+
+**Si ya corriste `renv::init()` o `renv::snapshot()` en `~`**: en el menú *What do you want to do?* elige *Cancel*, y mira qué quedó con `ls -la ~ | grep -E 'renv|Rprofile'`. Lo que renv pudo dejar es `~/renv/` (adentro: `library`, `settings.json`), `~/renv.lock` y, en `~/.Rprofile`, una línea `source("renv/activate.R")`. Bórralos después de mirarlos: un `~/.Rprofile` puede tener cosas tuyas, y entonces se saca solo esa línea.
 
 | Para qué | Paquete | Ojo |
 | :-- | :-- | :-- |
@@ -1474,7 +1484,7 @@ Ninguno de estos hace fallar a un programa. Todos se ven solo midiendo.
 
 | Paso | Control que tiene que pasar |
 | :-- | :-- |
-| 1 | `cargar_config()` falla y lista todos los `null`; versiones anotadas |
+| 1 | `getwd()` en la carpeta del proyecto antes de `renv::init()`; `renv.lock` con los paquetes instalados; `cargar_config()` falla y lista todos los `null`; versiones anotadas |
 | 2 | `seqinfo` del FASTA = el del BAM; GFF dentro de rango; fracción con UTR medida |
 | 3 | tRNA del GFF cubiertos por Rfam casi en su totalidad; ningún miRNA excluye |
 | 4 | % del genoma en TE contra el publicado (escrito antes); CDS cubierto bajo |
