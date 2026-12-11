@@ -107,7 +107,7 @@ Si lo versionas con git, entran `R/`, `tests/`, `config/`, `externos/`, `run_all
 
 Instala R **arm64 desde CRAN** (el `.pkg` de <https://cran.r-project.org/bin/macosx/>), no el de conda: Bioconductor y renv se llevan mejor con el R oficial. Antes, `xcode-select --install` para tener compilador.
 
-**Antes de `renv::init()`, R tiene que estar parado en la carpeta del proyecto.** renv toma como proyecto el directorio de trabajo. Si es tu carpeta personal, recorre todo el Mac (`~/Library`, cachés del navegador, scripts de otros proyectos), avisa de miles de ficheros y te ofrece instalar lo que usan esos scripts. En `~` renv se niega a inicializar salvo con `force = TRUE`: no lo fuerces.
+**Antes de `renv::init()`, R tiene que estar parado en la carpeta del proyecto.** renv toma como proyecto el directorio de trabajo. Si es tu carpeta personal, recorre todo el Mac (`~/Library`, cachés del navegador, scripts de otros proyectos), avisa de miles de ficheros y te ofrece instalar lo que usan esos scripts. En `~` renv se niega a inicializar salvo con `force = TRUE`: no lo fuerces. Si te sale `refusing to initialize project in home directory`, sigues en `~` y falta abrir el proyecto (paso 1). Esa llamada fallida igual deja `~/renv/` con BiocManager adentro, porque con `bioconductor = TRUE` renv lo instala antes de revisar la carpeta (así está en renv 1.1.7, 1.2.4 y 1.3.1): bórralo después de mirarlo.
 
 1. RStudio → *File → New Project… → New Directory → New Project*, con nombre `filtrado`, **sin** marcar *Use renv with this project* (lo inicializas tú, con Bioconductor). Desde entonces, abrir el proyecto deja la sesión parada ahí.
 2. En la consola de ese proyecto, `getwd()` tiene que terminar en `/filtrado`. Recién entonces, y **solo** esto:
