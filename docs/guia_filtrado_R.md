@@ -10,8 +10,9 @@
 | :-- | :-- | :-- |
 | Johnson et al. 2022, *eLife* 11:e83691 | **solo resumen y fragmentos**: el texto completo no fue alcanzable desde donde se escribió esta guía | horquilla válida = contiene la MAS propuesta, **sin estructura secundaria y sin más de 20 bases sin aparear en la región de apareamiento del dúplex**; conservación enlazada con **nhmmer, > 0.4 bits por par de bases**; jerarquía de 4 tiers; 41 especies de hongos y 1727 loci evaluados |
 | Repositorio del primer autor, `NateyJay/fungal_sRNA_annotations` (commit `bb6f052`) | leído | **es un proyecto posterior del mismo autor (anotación de sRNA a escala de Fungi), no el código del paper de 2022**. De ahí salen: el comando de `cmscan` contra Rfam, la anotación de TE con EDTA (y EarlGrey en Docker en un Mac), el contexto con `bedtools closest` a 1000 nt, y la replicación entre estudios con un test de permutación |
-| YASMA v1.1.1 (tag `v1.1.1`, commit `c15e19d`) | código leído | formato y significado de las columnas de `loci.txt` |
+| YASMA v1.1.1 (tag `v1.1.1`, commit `c15e19d`) | código leído | formato y significado de las columnas de `loci.txt`; y, para la Parte U, qué hacen de verdad `download`, `adapter`, `trim`, `align` y `tradeoff`: sus llamadas, sus defaults y lo que reservan en memoria. **Leído, no corrido de punta a punta**: lo que dependa de eso lleva su propia medición |
 | Infernal 1.1, HMMER 3, Easel, EDTA, EarlGrey | documentación leída en sus repositorios | opciones, formatos de salida y límites citados |
+| Proyectos YASMA del autor para *Fusarium*, *Sclerotinia*, *Coprinopsis* y *Arabidopsis* (`inputs.json` y `params.json` de su repositorio posterior) | leídos | qué ensamblado, qué adaptador y qué condiciones de anotación usó en cada BioProject; marcados **[autor]** |
 | Tus tablas (librerías, loci, GFF, xlsx de Johnson) | **no vistas** | por eso cada lector lleva aserciones en vez de supuestos |
 
 Marcas que vas a ver en todo el texto:
@@ -26,11 +27,16 @@ Las definiciones de los tiers son **las de tu mensaje**. La §16 muestra que adm
 
 ```text
 FUERA DE R (una vez por organismo; minutos a días)
+  panel ──► ensamblado fijado (accession + sha256) ──► genoma.fa      (U1, Paso 2)
+        └─► BioProjects primario + duplicado ─► corridas + adaptador  (U2)
+  corridas ─► prefetch/fasterq-dump ─► cutadapt ─► bowtie1 (yasma align)
+                                                   │
+                                                   ├► alignment.bam   (U3-U5)
+                                                   └► library_stats   ─► librerias.tsv (Paso 5)
+  alignment.bam ─► yasma tradeoff, un proyecto por estudio ─► loci.txt (U6)
   genoma.fa ──┬── cmscan vs Rfam ──────────────► rfam.tblout          (Paso 3)
               ├── EDTA / EarlGrey / RepeatMasker ► te.gff3 | rmsk.txt (Paso 4)
               └── GFF de genes (NCBI / Ensembl) ─► genes.gff3          (Paso 2)
-  logs del alineador ──────────────────────────► librerias.tsv        (Paso 5)
-  YASMA ───────────────────────────────────────► loci.txt + BAM
   precursores válidos ── nhmmer vs genomas afines ► conservacion.tbl  (Paso 15)
 
 EN R
@@ -70,6 +76,8 @@ Lo que sale al final:
 ### 0.4 En qué orden
 
 Haz el recorrido completo con **un** organismo antes de agregar los demás: *Fusarium graminearum*. Tiene genoma chico (~36 Mb), pocos TE y 18 de los 45 loci de referencia, dos de ellos T1. Cuando sus 18 pasen la validación (Partes B y C), agrega *Sclerotinia* y *Coprinopsis*, y recién después las plantas.
+
+El orden de los pasos no es el de los números, porque la Parte U (el upstream, fuera de R) se intercala: **1 → 2 → U1-U6 → 5 → 6 → …**, con los Pasos 3 y 4 (Rfam y TE) corriendo en paralelo durante U3-U6, que es donde se va el tiempo de cómputo. La Parte U está puesta después del Paso 5 en el texto para no partir la Parte A; el cuadro de arriba y su encabezado dicen dónde va en el tiempo.
 
 Dentro de cada paso, el orden es: **test primero** (con datos armados a mano, donde sabes la respuesta), función después, control con datos reales al final. Cuando llegues a la validación, una discrepancia no puede venir de una pieza que ya probaste aislada.
 
@@ -167,6 +175,24 @@ Si algún paquete no resuelve para `osx-arm64`, crea el entorno para Intel y có
 
 Desde R llamas a estos programas **por ruta absoluta**, tomada de `config.yaml`, para que no dependa de qué entorno esté activado en la terminal que abrió RStudio.
 
+Y un segundo entorno para el upstream (Parte U), separado porque YASMA fija versiones
+de Python y arrastra dependencias que no quieres mezclar:
+
+```bash
+micromamba create -n upstream -c conda-forge -c bioconda \
+  "python>=3.12" sra-tools cutadapt bowtie samtools viennarna
+micromamba activate upstream
+pip install "git+https://github.com/NateyJay/YASMA@v1.1.1"
+yasma --help; prefetch --version; cutadapt --version; bowtie --version | head -1
+```
+
+**YASMA se pinea por ref de git, no por número de versión.** El branch por defecto del
+repositorio no es `main` y deja otra versión; y el `pyproject.toml` **dentro del tag
+`v1.1.1` declara `version = "1.1.0"`**, así que los metadatos del paquete instalado no
+sirven para verificar qué versión tienes. Además, `import RNA` de ViennaRNA está en el
+nivel superior de uno de sus módulos, que `__init__` importa: sin ViennaRNA no arranca
+**ningún** subcomando, ni los que no tocan estructura.
+
 **EDTA y EarlGrey** (anotación de TE, Paso 4) van mejor en Docker. En un Mac con chip M, con colima y Rosetta: `brew install colima docker`, después `colima start --vm-type vz --vz-rosetta --cpu 6 --memory 16`, y las imágenes `linux/amd64` corren emuladas. Es lento; para genomas de cientos de Mb conviene una máquina Linux (servidor, clúster).
 
 ### 1.4 `config.yaml`: `null` es "no decidido"
@@ -238,6 +264,8 @@ cargar_config <- function(ruta) {
 ### 2.1 La regla
 
 Todo (genes, TE, Rfam, loci, BAM) tiene que estar sobre **el mismo ensamblado, con la misma versión y los mismos nombres de secuencia** que el BAM con el que YASMA anotó. Un ensamblado distinto no da error: los intervalos caen en otro lugar y los solapes salen mal en silencio.
+
+Este paso **elige** el ensamblado; el BAM aparece recién al final de U5. Así que la parte de fijar accession, sha256 y GFF se hace ahora (y la amplía U1, que agrega las columnas del upstream y el chequeo de ensamblados retirados), y la aserción contra el `seqinfo` del BAM se corre cuando el BAM existe.
 
 ```text
 org    especie                  ensamblado   fasta                  gff_genes            fuente_gff  sha256_fasta  sha256_gff
@@ -468,6 +496,8 @@ Ponlo en `config/te_clases.tsv` y que el lector falle ante una clase sin asignar
 
 **Entra:** tu tabla (SRR, especie, profundidad cruda, % único, % multimapeo, % sin alinear, % alineado total) y los logs del alineador. **Sale:** `datos/librerias_conteos.tsv`, con **conteos** y una identidad que cierra.
 
+Si rehiciste el alineamiento (Parte U), los conteos salen de `align/library_stats.txt` y de los conteos de cutadapt, y no hace falta inferir nada: §5.1 es para la tabla que ya tenías.
+
 ### 5.1 El problema de los porcentajes
 
 Un porcentaje sin denominador declarado no se puede comparar entre librerías ni contra un umbral. Tus datos ya lo muestran: `SRR6516244` (*Fusarium*, Zeng2018) tiene **95.1% de multimapeo y 11.3% alineado**. Si "alineado" fuera único + multimapeado sobre el mismo total, eso es imposible. Cierra solo si los dos porcentajes usan denominadores distintos, o si "multimapeo" incluye reads que el alineador **suprimió** por superar el tope de posiciones (`bowtie -m`) y que no cuentan como alineados. Son tres lecturas distintas de la misma fila, y cada una cambia el diagnóstico.
@@ -519,6 +549,507 @@ interpretar_porcentajes <- function(tabla_pct) {
 ```
 
 **Control.** El 100% de las filas cierra. Además, recalcula a mano dos librerías desde el BAM (una buena y una de Zeng2018) y compara con la tabla. Si alguna no coincide, la tabla de librerías no describe los BAM que tienes.
+
+## Parte U · Del panel al BAM anotado (fuera de R)
+
+Esta parte es el **upstream**: de la lista de organismos a `loci.txt` + BAM, que es lo
+que entra al Paso 6. Va con letra (`U1`-`U6`) y no con número para no renumerar el resto
+de la guía; `U` es de *upstream*.
+
+**Dónde va en el tiempo.** Después del Paso 2 (que fija el genoma contra el que vas a
+alinear) y antes del Paso 5 (cuyos conteos salen de acá). Los Pasos 3 y 4 (Rfam y TE)
+solo necesitan el genoma, así que corren en paralelo mientras bajan y se alinean las
+corridas. El Paso 2 pide que el `seqinfo` del FASTA coincida con el del BAM: esa
+aserción recién se puede correr cuando el BAM existe, o sea al final de U5.
+
+Nada de esto es R. Son programas de línea de comandos, y la mayoría del tiempo de la
+tesis se va acá: un organismo de hongo son horas, un animal son días.
+
+**Sobre los scripts que ya hay en este repo.** `scripts/trim.sh`, `scripts/align.sh` y
+`scripts/fetch_runs.sh` automatizan U3-U5, pero están construidos para el panel anterior
+y para Drive. Los comandos de acá abajo son autónomos a propósito: funcionan sin ellos, y
+si decides reusarlos, revisa primero qué organismos y rutas tienen cableados.
+
+## Paso U1. El panel y su registro
+
+**Entra:** la decisión de qué nueve organismos. **Sale:** `config/organismos.tsv`, con un
+renglón por organismo, su ensamblado fijado por accession y sha256, y el tamaño que
+determina si entra en tu Mac.
+
+### U1.1 Los nueve, y qué pide cada uno
+
+| org | especie | reino | conjunto | genoma (≈) | RAM de `yasma align` | RAM de `yasma tradeoff` (3 libs) |
+| :-- | :-- | :-- | :-- | --: | --: | --: |
+| `fusgra` | *F. graminearum* | Fungi | aplicación | 36 Mb | 0.3 GB | 1.2 GB |
+| `sclscl` | *S. sclerotiorum* | Fungi | aplicación | 39 Mb | 0.3 GB | 1.2 GB |
+| `copcin` | *C. cinerea* | Fungi | aplicación | 37 Mb | 0.3 GB | 1.2 GB |
+| `aratha` | *A. thaliana* | Plantae | aplicación | 120 Mb | 1.0 GB | 3.8 GB |
+| `pruper` | *P. persica* | Plantae | aplicación | 227 Mb | 1.8 GB | 7.3 GB |
+| `phypat` | *P. patens* | Plantae | aplicación | 470 Mb | 3.8 GB | 15 GB |
+| `dromel` | *D. melanogaster* | Animalia | entrenamiento | 140 Mb | 1.1 GB | 4.5 GB |
+| `danrer` | *D. rerio* | Animalia | entrenamiento | 1.4 Gb | 11 GB | 45 GB |
+| `musmus` | *M. musculus* | Animalia | entrenamiento | 2.7 Gb | 22 GB | 86 GB |
+
+Las dos columnas de RAM no son estimaciones a ojo: salen de leer qué reserva cada
+programa **antes de leer un read**, y están justificadas en U5.3 y U6.3. Léelas ahora
+porque cambian el plan: los tres hongos y *Arabidopsis* corren en cualquier portátil;
+*P. patens* y los dos vertebrados no corren en un Mac de 16 GB sin tocar nada.
+
+Como los tres de entrenamiento son justo los tres caros, decide esto antes de bajar un
+solo fichero y no después de tres días de cómputo.
+
+### U1.2 Qué ensamblado, y la trampa de los retirados
+
+Un ensamblado se retira y nadie avisa. NCBI marca `suppressed` ensamblados que siguen
+siendo descargables y siguen siendo los más citados de su especie. Bajarlo funciona sin
+ningún error visible: alineas, anotas, y dos años después no puedes decir contra qué.
+
+Antes de fijar cada uno:
+
+```bash
+datasets summary genome accession GCF_000240135.3 \
+  | jq '.reports[0] | {acc: .accession, estado: .assembly_info.assembly_status,
+                        nivel: .assembly_info.assembly_level,
+                        cepa: .organism.infraspecific_names.strain,
+                        largo: .assembly_stats.total_sequence_length,
+                        n50: .assembly_stats.scaffold_n50}'
+```
+
+Un `assembly_status` distinto de `current` es un `NO`. Y la cepa puede no estar en
+`.organism.infraspecific_names.strain`: NCBI también la publica en
+`assembly_info.biosample.attributes[]` como `strain` o `isolate`. Una columna ausente se
+lee como "no tiene cepa declarada", que es otra cosa.
+
+**[D21] El ensamblado del paper o el vigente.** Para los tres hongos, el autor usó en su
+proyecto posterior `GCF_000240135.3` (ASM24013v3) en *Fusarium*, `GCA_000146945.2`
+(ASM14694v2) en *Sclerotinia* y `GCA_000182895.1` (CC3) en *Coprinopsis* **[autor]**. Usar
+los mismos te ahorra el Paso 17.2 entero: las coordenadas del xlsx caen directo. Usar los
+vigentes da mejor anotación pero te obliga a ubicar los 45 loci por secuencia. Recomendación:
+**el del paper en los tres hongos**, porque la validación es lo que estás comprando, y el
+vigente en los otros seis, donde no hay nada que reproducir. Decláralo: son dos criterios
+distintos en el mismo trabajo.
+
+### U1.3 El registro
+
+Es el mismo `config/organismos.tsv` del Paso 2, con las columnas que el upstream necesita:
+
+```text
+org  especie  reino  conjunto  ensamblado  accession  fasta  gff  sha256_fasta  sha256_gff  fuente_gff  nota
+```
+
+`nota` dice **por qué** ese ensamblado y no otro: la frase que vas a necesitar en
+métodos. Los `sha256` se calculan sobre el fichero comprimido tal como lo bajaste
+(`shasum -a 256`), y ese es el ancla: el `.fna` descomprimido y los índices de bowtie son
+derivados y no se respaldan.
+
+**Control.** El largo total del FASTA (`esl-seqstat` o el `.fai`) coincide con el
+`total_sequence_length` que publica NCBI para ese accession. Escribe el número de NCBI
+**antes** de medir el tuyo. Y ninguno de los nueve está `suppressed`.
+
+## Paso U2. Elegir los BioProjects
+
+**Entra:** el panel. **Sale:** `config/proyectos.tsv` y `config/corridas.tsv`, con el
+primario y el duplicado de cada organismo, y la evidencia de que cada proyecto es
+sRNA-seq de verdad.
+
+### U2.1 Dos estudios por organismo, y por qué no se mezclan
+
+El Paso 14 (replicación) necesita **estudios independientes**: un locus replicado en dos
+BioProjects distintos es mucho más defendible que uno que solo existe en un experimento.
+Eso impone dos cosas:
+
+1. **Mínimo dos BioProjects por organismo.** Con uno solo, ningún locus de ese organismo
+   puede salir replicado, y su T1 es inalcanzable por construcción. Eso no es un
+   resultado biológico, es una propiedad de tus datos: va declarado.
+2. **Un proyecto YASMA por estudio**, en directorios separados. Si juntas las corridas de
+   dos BioProjects en un solo proyecto, YASMA anota un solo conjunto de loci y la
+   replicación deja de existir: pasa a ser "acordarse de filtrar por una columna", y el
+   día que alguien no se acuerde, la validación es circular.
+
+**[D22] Qué hacer cuando un organismo no tiene dos estudios usables.** Pasa, y el QC lo
+empeora: si el segundo estudio de *Coprinopsis* es Lau2020 y el Paso 7 lo descarta, te
+quedas con uno. Opciones: buscar un tercero, aceptar el organismo sin replicación (y
+declarar que sus tiers están acotados a T2), o bajar la exigencia a "replicado entre
+condiciones del mismo estudio", que es **otra cosa** y no se puede llamar igual.
+Recomendación: la segunda, explícita en la tabla de salida como `replicado = NA` con
+motivo, nunca como `FALSE`.
+
+### U2.2 La etiqueta miente; el adaptador no
+
+La ENA y el SRA declaran `library_strategy` y `library_source`, y los dos se equivocan en
+las dos direcciones. Filtros que sí sirven, en orden:
+
+| Filtro | Qué saca | Por qué |
+| :-- | :-- | :-- |
+| `library_source = TRANSCRIPTOMIC` | corridas GENOMIC mezcladas en el mismo BioProject | duro: un WGS no es sRNA-seq de ninguna manera |
+| `library_layout = SINGLE` | el PAIRED de proyectos de RNA-Seq | un inserto de 22 nt no se secuencia en pares |
+| medir dónde empieza el adaptador 3' | **mRNA etiquetado `miRNA-Seq`** | es el único que separa los dos casos |
+
+Lo tercero es el que importa y es el que nadie hace. `avg_len` no distingue: un sRNA de
+22 nt corrido en 2×150 da la misma longitud media que un mRNA. Lo único que separa un
+inserto corto de uno largo es **a qué altura del read empieza el adaptador**: si el
+inserto es corto, el secuenciador lee más allá y el adaptador aparece dentro del read; si
+es largo, no aparece nunca.
+
+La medición, sobre unas 20-40 mil lecturas de **una** corrida del proyecto:
+
+```bash
+fasterq-dump --concatenate-reads -Z -X 40000 SRRxxxxxxx 2>/dev/null \
+  | awk 'NR % 4 == 2' > muestra.txt
+```
+
+y buscar en cada lectura la primera aparición de los prefijos de adaptador conocidos
+(`TGGAATTCTCGGG` de RA3/NEBNext, `AGATCGGAAGAGC` universal de Illumina,
+`TCGTATGCCGTCTTCTGCTTG` del small-RNA de 2011). La posición de ese prefijo **es** el
+largo del inserto. Lo que tienes que mirar:
+
+| Qué ves | Qué es |
+| :-- | :-- |
+| ≥ 80% de lecturas con adaptador, moda del inserto 20-24 nt | sRNA-seq |
+| ~0% de adaptador, lecturas largas (≥ 50 nt) | **mRNA**: el inserto es más largo que el read |
+| ~0% de adaptador, lecturas cortas y de largo casi fijo (30-36 nt) | **ya recortada**: el read *es* el inserto |
+
+Los dos últimos se ven igual si solo miras el porcentaje de adaptador, y confundirlos
+cuesta caro en las dos direcciones: tirar un proyecto bueno, o recortar mRNA y meterlo a
+la anotación.
+
+**Dos cosas que hacen fallar esta medición y no son de los datos:**
+
+- **Un porcentaje sobre 5 lecturas no es una medición.** Si solo 5 de 20 000 tienen un
+  prefijo, el "100% de los que tienen" es coincidencia al azar. Fija un mínimo absoluto
+  (por ejemplo, ≥ 20% de las lecturas) antes de declarar que hay adaptador, y usa **el
+  mismo umbral** para decir que no lo hay: si no, la tabla y el veredicto pueden
+  contradecirse.
+- **El prefijo que detecta no es la secuencia con la que se recorta.** `TGGAATTCTCGGG`
+  identifica la familia RA3, que tiene decenas de variantes con índice; y
+  `GATCGTCGGACTG` es el adaptador **5'**, así que encontrarlo significa dímero o quimera,
+  no read-through, y pasárselo a cutadapt como `-a` es un error. Detecta con el prefijo,
+  recorta con la secuencia completa del kit.
+
+### U2.3 El registro de proyectos
+
+```text
+org  rol        bioproject   n_corridas  spots_M  adaptador_familia  adaptador_secuencia  adapt_pct  inserto_modal  veredicto  evidencia
+fusgra primario PRJNA...     6           42.1     RA3                TGGAATTCTCGGGTGCCAAGG  0.94     22             sRNA-seq   registro/perfil/fusgra_PRJNA....txt
+```
+
+`rol` ∈ {`primario`, `duplicado`}. `evidencia` es la ruta al fichero con la medición, no
+una afirmación.
+
+**Control.** Los 18 proyectos (9 organismos × 2) tienen veredicto medido, no heredado de
+la etiqueta. Y las corridas del manifiesto, sumadas por proyecto, coinciden con lo que
+devolvió la ENA — no con lo que dice la página del BioProject, que es una estimación de
+cuando se publicó.
+
+## Paso U3. Descarga
+
+**Entra:** `config/corridas.tsv`. **Sale:** un `.sra` por corrida, con su md5, y el fastq
+volcado por tandas.
+
+### U3.1 El camino, y las tres trampas
+
+```bash
+prefetch -O 80_sra/<org> SRRxxxxxxx
+fasterq-dump --fasta -t "$TMPDIR" -O untrimmed/ 80_sra/<org>/SRRxxxxxxx
+```
+
+- **`prefetch` sale con código 0 sin dejar un `.sra`.** Les pasa a las corridas que no
+  tienen *SRA Normalized Format*: baja un `.sralite` y termina contento. También sale 0
+  cuando el resolver no encuentra nada. **No confíes en el código de salida: busca el
+  fichero.** Y cuando no esté, imprime el log y lista el directorio de staging en vez de
+  fallar mudo; un fallo que no se puede leer cuesta una corrida entera de diagnóstico.
+- **`fasterq-dump` sin `-t` escribe temporales en el directorio actual**, y llegan a
+  decenas de GB sin que nada avise hasta que se llena el disco.
+- **SRA Lite guarda una sola calidad sintética para todas las bases.** Si alguna de tus
+  corridas solo existe en ese formato, acéptala pero decláralo: cualquier filtro por
+  calidad deja de ser comparable entre corridas. En este pipeline no molesta —`yasma trim`
+  llama a cutadapt **sin `-q`** y `bowtie -v 1` cuenta desapareos e **ignora las
+  calidades**— pero eso deja de ser verdad el día que alguien ponga `-q 20` o cambie a
+  `bowtie -n`.
+
+### U3.2 Cuánto disco
+
+El fastq sin recortar de una corrida pesa, en bytes, del orden de `2 × bases + 35 ×
+lecturas` (secuencia + calidades + cabeceras). Para el panel entero son centenares de GB,
+y no hace falta tenerlos todos a la vez: **vuelca, recorta y borra el fastq sin recortar
+por tandas**, con un presupuesto fijo (40 GB funciona bien). El `.sra` sí se guarda: es
+chico comparado con el fastq, y volver a bajarlo depende de que el SRA siga sirviéndolo.
+
+Si usas `yasma download`, ojo con dos cosas que no son obvias:
+
+- con sra-tools ≥ 3 baja **FASTA, no FASTQ** (sin calidades) salvo `--include_quals`.
+  Para este pipeline da igual, por lo de arriba, pero cambia el formato de los ficheros
+  que todo lo demás espera;
+- reintenta `prefetch` hasta 25 veces con espera creciente, lo que es bueno en una red
+  mala y malo si la corrida sencillamente no existe: son 25 esperas antes de avisar.
+
+**Control.** Dos, los dos baratos: el md5 de cada `.sra` guardado en un ledger, y
+`vdb-dump --info SRRxxxxxxx | grep SEQ`, que da el número de lecturas del propio fichero,
+comparado contra el `read_count` que declaró la ENA. Si difieren, la descarga quedó
+incompleta y nada más te lo va a decir.
+
+## Paso U4. Recorte
+
+**Entra:** fastq/fasta sin recortar + la tabla de adaptadores de U2. **Sale:**
+`trim/<RUN>.t.fq.gz` por corrida y los conteos de cutadapt.
+
+### U4.1 Qué hace exactamente `yasma trim`
+
+Es un envoltorio de cutadapt. La llamada, leída en v1.1.1:
+
+```bash
+cutadapt -a <adaptador> --minimum-length 15 --maximum-length 50 \
+         -j <cores> -O 4 --max-n 0 --trimmed-only -o <out> <in>
+```
+
+Cuatro consecuencias que van en métodos y que **no** son las de `fastp`:
+
+| Flag | Consecuencia |
+| :-- | :-- |
+| `--trimmed-only` | **descarta las lecturas sin adaptador**. La retención esperada es el `adapt_pct` que mediste en U2, no ~100% |
+| `--max-n 0` | tira cualquier lectura con una `N` |
+| `--minimum-length 15 --maximum-length 50` | la ventana del proyecto; coinciden con los defaults, pero pásalos explícitos: un default que cambie de versión no avisa |
+| sin `-q` | **no hay filtro de calidad**, que es lo que cierra el asunto de SRA Lite |
+
+La ventana es 15-50 y no 15-40: con 40 se truncan los tRF (30-40 nt) y los piRNA (24-32)
+quedan sin margen. Como tus tres organismos de entrenamiento son animales, los piRNA
+importan.
+
+### U4.2 Los tres modos de falla silenciosa
+
+Ninguno hace fallar a ningún programa.
+
+1. **Adaptador equivocado → fichero casi vacío.** Con `--trimmed-only`, lo que no matchea
+   se descarta: el `.t.fq.gz` sale con el 1% de las lecturas y el pipeline sigue en verde.
+2. **Adaptador `"None"` → la librería desaparece.** `yasma trim` imprime *"no adapter
+   identified, skipping"* y **no la suma** a `trimmed_libraries`: no hay error, y la
+   corrida simplemente no está en el BAM.
+3. **`PRE-TRIMMED` → no produce fichero nuevo.** Anota la ruta original como salida. O sea
+   que esa librería **no pasa por la ventana 15-50** en el recorte; la aplica después
+   `yasma align`, que descarta fuera de rango y con `N` al alinear (tag `XY:Z:F`). Si
+   alineas con bowtie por tu cuenta, ese filtro no existe y hay que ponerlo aparte.
+
+Por eso el adaptador **no se detecta en tiempo de corrida**: sale de la tabla de U2, y un
+proyecto que no esté en la tabla tiene que hacer fallar el recorte. `yasma adapter`
+existe, pero su criterio de `PRE-TRIMMED` es `read_length_freq < 0.8 and best_perc < 0.10`
+—o sea, usa la **dispersión** del largo, no su magnitud—, así que una librería recortada a
+un largo fijo le sale igual que mRNA: `None`, y la librería se pierde en silencio.
+
+**[D23] Adaptador por proyecto o por corrida.** El kit es del proyecto, pero **un
+BioProject puede mezclar kits**, y también puede traer un puñado de corridas ya recortadas
+entre otras que no lo están. Una sola fila por proyecto las vacía sin avisar.
+Recomendación: la tabla lleva columna `run`, donde `-` vale para todo el proyecto y una
+fila con el RUN exacto le gana; mide por proyecto, y por corrida cuando `verificar` grite.
+
+**Control, y es el que atrapa el caso 1.** Compara la retención **medida** (de los
+conteos que imprime cutadapt) contra el `adapt_pct` que mediste en U2, corrida por
+corrida. Por debajo del 5%: `VACIA`. Más de 15 puntos de diferencia: `DESVIADA`. Es el
+único chequeo del recorte que distingue "este kit no era" de "este proyecto retiene poco".
+
+Y uno más, de proceso: si el chequeo grita, **saca esas corridas del registro y vuelve a
+recortarlas**. El recorte es idempotente: si no las sacas, las saltea para siempre.
+
+## Paso U5. Alineamiento
+
+**Entra:** librerías recortadas + el FASTA de U1. **Sale:** `align/alignment.bam`
+ordenado, con `@RG` por corrida, y `align/library_stats.txt`.
+
+### U5.1 Qué es `yasma align`
+
+**No envuelve a ShortStack**, aunque el repositorio tenga un envoltorio con ese nombre:
+está comentado en `__init__.py`, y lo que se registra es un **bowtie1 nativo con pesado
+estilo ShortStack3**. Tres pasadas por librería:
+
+| Pasada | Llamada | Qué hace con lo que no coloca |
+| :-- | :-- | :-- |
+| `unique` | `bowtie -v 1 -m 1 --best --strata` | lo que supera 1 posición va a `<RG>.max1.fq` |
+| `multi` | `bowtie -v 1 -m 50 -a --best --strata` sobre ese fichero | lo que supera 50 va a `<RG>.max50.fq` |
+| `over` | lee `<RG>.max50.fq` del disco | lo escribe al BAM como **no mapeado**, con `XY:Z:H` |
+
+Los tags por lectura son lo que vas a leer en el Paso 5: `U` único, `P` multimapeado
+colocado con peso, `R` colocado al azar sin peso, `Q` por encima de `--max_random`, `H`
+por encima de `--max_multi`, `N` sin ningún alineamiento, `F` fuera de la ventana de largo
+o con `N`.
+
+**`-v 1` cuenta desapareos e ignora las calidades**, que es lo que vuelve inofensivo el
+SRA Lite. Y `--max_multi` vale **50 por defecto**, así que el `-m 50` del diseño no
+cuesta nada.
+
+**[D24] `--max_multi` (50) y `--max_random` (3).** Subir `-m` inunda la anotación: medido
+en un pez del panel anterior, al subirlo el 98.8% de lo que se recuperaba eran fragmentos
+de tRNA de 34 nt exactos en cientos de copias génicas. Los tRF multimapean en cualquier
+genoma, así que esto vale para tus tres animales. Recomendación: dejar 50, y si un
+organismo da una fracción alineada anormalmente baja, **mirar la distribución de largos
+antes de tocar `-m`**, no al revés.
+
+### U5.2 Dos cosas del código que te van a morder
+
+**(a) La etapa `over` levanta un bowtie que nadie lee.** `bowtie_generator` arma la
+llamada en tres ramas, pero solo `unique` y `multi` le agregan flags; después hace el
+`Popen` **sin mirar** en qué rama está. O sea que en `over` también arranca un bowtie: sin
+`-v`, sin `-m`, sin `-S`, sobre la librería entera. Esa salida no se usa —la rama lee el
+fichero del disco— y tampoco se espera, porque el `p.wait()` está dentro de un
+`if mmap != 'over'`. El proceso queda vivo, bloqueado escribiendo a un pipe que nadie lee,
+**con el índice del genoma entero en RAM, uno por librería y todos a la vez**. Con pocas
+librerías y un genoma chico pasa desapercibido; con muchas librerías es un `Killed` al
+96% del trabajo.
+
+**(b) El pesado de los multimapeados no mide cobertura local.** `unique_d[ref]` es una
+lista con un entero por base del cromosoma. En la pasada `unique`, por cada lectura
+colocada hace:
+
+```python
+left  = a.query_alignment_start - half_locality      # half_locality = 25
+right = a.query_alignment_end   + half_locality
+for r in range(left, right):
+    try: unique_d[a.reference_name][r] += 1
+    except IndexError: pass
+```
+
+`query_alignment_start` y `query_alignment_end` de pysam son coordenadas **dentro de la
+lectura** (0 y el largo, sin recorte blando), no en el genoma: comprobado. O sea que la
+cobertura única se acumula siempre en las mismas posiciones del scaffold —las primeras
+~46 bases— y los índices negativos de `range(-25, …)` no dan `IndexError` sino que entran
+por el final de la lista. Después, en la pasada `multi`, el peso de cada alineamiento es
+`max(unique_d[ref][query_alignment_start], unique_d[ref][query_alignment_end])`: el mismo
+número para **todas** las posiciones de una lectura dentro de un mismo scaffold. Con pesos
+iguales, si hay más de `--max_random` (3) posiciones la lectura se descarta (`XY:Z:Q`), y
+si hay menos se sortea al azar (`XY:Z:R`); los pesos solo difieren cuando los
+alineamientos caen en scaffolds distintos.
+
+Esto está leído en v1.1.1 y no corrido de punta a punta, así que compruébalo en tus datos
+antes de declararlo: toma del BAM las lecturas multimapeadas cuyas posiciones estén
+**todas en un mismo cromosoma** y mira si alguna salió `XY:Z:P`. Si ninguna, el pesado no
+está operando dentro de un cromosoma, y lo que decide a cuál locus va cada multimapeado es
+el sorteo. Qué hacer con eso es tuyo —`--max_random` más alto coloca más al azar, más bajo
+descarta más— pero no se puede declarar en métodos "pesado por cobertura única local" sin
+haberlo verificado.
+
+### U5.3 La RAM sale del genoma, no de los reads
+
+```python
+unique_d[ref] = [0] * int(length)      # un entero de Python por base del genoma
+```
+
+Son **8 bytes por base** (los punteros de la lista), y se arma entero **antes** de alinear
+la primera lectura. No depende de cuántas lecturas haya ni de cuántas librerías: depende
+solo del ensamblado. Sumale el índice de bowtie a `--offrate 3`, del orden de 1-2 GB en un
+genoma de 1 Gb. De ahí sale la columna de U1.1, y de ahí sale que *M. musculus* pida ~22 GB
+antes de empezar.
+
+Tres consecuencias prácticas:
+
+- **Un proyecto no se puede partir en varias llamadas.** `unique_d` se crea una sola vez y
+  se acumula sobre **todas** las librerías del proyecto antes de que la etapa `multi` lo
+  use. Partirlo no cambia la contabilidad: cambia a qué locus va cada multimapeado. La
+  unidad reanudable es el proyecto entero.
+- **Paralelizar dentro de una máquina no sirve.** bowtie ya corre con `-p <cores>`; dos
+  proyectos a la vez se reparten los mismos núcleos y **suman las dos `unique_d`**. La
+  unidad paralelizable es el proyecto entero en otra máquina.
+- **Alinear contra el genoma equivocado no falla**: sale con código 0, escribe el BAM, y
+  lo único que lo delata es la fracción alineada. Es el mismo modo de fallo que el
+  adaptador equivocado, un paso más arriba.
+
+### U5.4 El control, con dos columnas y no una
+
+`align/library_stats.txt` trae los conteos por tag y por read group. Mira **dos**
+fracciones, porque son diagnósticos opuestos y con una sola se leen igual:
+
+| Fracción | Qué significa |
+| :-- | :-- |
+| colocado (`U` + `P` + `R`) **bajo** | algo falla, pero no dice qué: las dos filas siguientes lo separan |
+| sin ningún alineamiento (`N`) **alto** | las lecturas **no son de este genoma**: huésped (experimento *in planta*), contaminación, adaptador mal recortado, o ensamblado equivocado |
+| por encima de `-m` (`H`) **alto** | el genoma **es** este, pero las lecturas son de secuencia repetida: rDNA, tRF, TE |
+
+`U + P + R + Q + H + N + F` suma el total, así que "colocado" y "sin alinear" no suman
+100 y no tienen por qué. Un caso real del panel anterior: 17.2% colocado y **67.1% sin
+ningún alineamiento**, que pasó como aceptable porque el único umbral miraba lo colocado.
+No era el genoma —contra un ensamblado equivocado bowtie da ~0%, no 33%— sino un
+experimento de tejido infectado, donde la mayoría de la librería es del huésped.
+
+Dos chequeos más que valen lo que cuestan: que **cada corrida del manifiesto tenga su
+`@RG` en el BAM** (una librería que no llegó desaparece del análisis sin ruido, y
+`tradeoff` agrega por read group), y la fracción alineada por corrida y no solo por
+proyecto.
+
+## Paso U6. Anotación con YASMA
+
+**Entra:** el BAM. **Sale:** `tradeoff*/loci.txt`, `loci.gff3`, `reads.txt`, `stats.txt`.
+
+### U6.1 Un proyecto por estudio, y qué librerías definen los loci
+
+El directorio de proyecto **es** la unidad de `yasma tradeoff`. Dieciocho directorios,
+`<org>_<rol>/`, no nueve.
+
+Dentro de un proyecto, las corridas se agrupan en **condiciones** (tejido, genotipo,
+tiempo) y `--annotation_conditions` dice cuáles definen los loci. Si no pasas ninguna,
+YASMA usa **todas**, que casi nunca es lo que quieres: un mutante de Dicer entre las
+librerías de anotación define loci con el material que justamente falta.
+
+**[D25] Qué librerías anotan.** El autor, en su proyecto posterior, anota con **una sola
+condición** por proyecto (`annotation_conditions: ["A"]` o `["B"]`) y deja el resto para
+medir **[autor]**. Recomendación: anotar con las silvestres / control, y declarar cuáles
+fueron. Tiene un efecto que se nota en la RAM, abajo.
+
+### U6.2 Lo que decide el conjunto de loci
+
+Los defaults de `tradeoff` no son neutrales. Los que más mueven el resultado:
+
+| Opción | Default | Qué hace |
+| :-- | :-- | :-- |
+| `--genome_scaling_factor` | 0.4 | pondera "espacio genómico anotado" contra "lecturas anotadas" al elegir el umbral de profundidad |
+| `--merge_dist` | 500 | fusiona regiones a menos de esa distancia |
+| `--min_abundance` | 50 | piso absoluto de lecturas por locus |
+| `--min_abundance_density` | 100 | piso de lecturas por cada 1000 nt de locus |
+| `--min_complexity` | 10 | piso de secuencias distintas por cada 1000 nt |
+| `--max_skew` | 0.9 | descarta loci dominados por una sola secuencia… |
+| `--skew_ignore_range` | `20-24` | …salvo si su clase de tamaño cae ahí (solo con `--override_skew`, que viene activado) |
+| `--min_size` | 19 | descarta loci cuya clase dominante es más corta |
+| `--min_length` / `--max_length` | 15 / 30 | **no filtran lecturas**: el filtro por largo está comentado en v1.1.1 y `sizecall` usa 15-30 fijo |
+
+Esa última fila importa: parece que el default de 30 contradice tu ventana de 50, y no la
+toca —las lecturas de 31-50 siguen contando para cobertura, profundidad y RNA
+mayoritario—. Igual pásalo explícito como 50, porque `tradeoff` lo escribe en
+`inputs.json` y en `params.json`, y un 30 ahí se lee como un filtro que no existe.
+
+### U6.3 La RAM, otra vez, y por qué acá es peor
+
+```python
+pos_size_d[chrom] = [None] * chrom_length
+pos_d[chrom]      = np.zeros((chrom_length, n_condiciones, max_libs, 2), dtype='uint32')
+```
+
+Reservado **por cromosoma y antes de leer una lectura**. En total: `8 × bases ×
+condiciones_de_anotación × max_libs` bytes para `pos_d`, más 8 bytes por base para
+`pos_size_d`, más un par de arreglos de cobertura. `max_libs` es el número de librerías de
+la **condición más grande**, no el total: ahí está la palanca de [D25]. De ahí sale la
+última columna de U1.1 — y de ahí sale que *P. patens* y los dos vertebrados no entren en
+un portátil.
+
+La salida es idéntica si guardas solo las posiciones con lecturas en vez del arreglo
+denso; en este repo está `scripts/tradeoff_parche.py`, escrito justo para eso y comprobado
+byte a byte contra el original. Si lo usas, compruébalo tú también: la igualdad byte a byte
+sobre un BAM real es el único control que sirve.
+
+### U6.4 Qué significa la salida, y el control
+
+Las columnas de `loci.txt` están desmenuzadas en el Paso 6.1, que es donde vas a
+necesitarlas. Acá, los tres controles de que la anotación hizo lo que crees:
+
+1. **`stats.txt`**: qué fracción de las lecturas alineadas quedó dentro de loci. Un valor
+   muy bajo dice que el umbral de profundidad se eligió sobre una librería dominada por
+   otra cosa; uno del 100% dice que no filtró nada.
+2. **Número de loci por organismo**, comparado entre el primario y el duplicado. Un factor
+   de diez entre dos estudios del mismo organismo es profundidad o es una librería mala
+   que entró, y en los dos casos hay que mirarlo antes de seguir.
+3. **`loci.gff3` contra `loci.txt`**: el GFF trae **el mismo número de inicio** que el
+   `.txt` (solo lo sube a 1 si es 0), así que leído como GFF cada locus mide 1 nt de más.
+   Lee `loci.txt`, y si lees el GFF, comprueba `width == Length`.
+
+**[D26] Anotar por estudio o todo junto.** Juntar da más profundidad y loci más
+estables; separar es lo único que permite medir replicación. Recomendación: **separar**,
+que es lo que pide el Paso 14, y usar el conjunto junto —si lo quieres— solo como
+descripción, nunca como entrada de los tiers.
 
 ## Parte B · Construir
 
@@ -1434,10 +1965,27 @@ Y un resumen por organismo: cuántos loci tiene cada criterio en `TRUE`/`FALSE`/
 | D18 | lectura de "2 de 3" | la que dé 45/45 con los valores del paper | si ninguna da 45, la definición no es la del paper | 16.3 |
 | D19 | criterios de aceptación | escritos antes; calibrar en *Fusarium*, reportar en el resto | menos loci para ajustar contra una concordancia honesta | 19.1 |
 | D20 | llevar la referencia a tu ensamblado | por secuencia si cambia el ensamblado | precursor (único, con SNP) contra MAS (exacta, repetida) | 17.2 |
+| D21 | qué ensamblado fija cada organismo | el del paper en los tres hongos; el vigente en los otros seis | reproducir la referencia contra anotar mejor | U1.2 |
+| D22 | organismo sin dos estudios usables | aceptarlo sin replicación, con `replicado = NA` y motivo | perder T1 en ese organismo contra inventar replicación interna | U2.1 |
+| D23 | adaptador por proyecto o por corrida | por proyecto, con fila por corrida cuando la retención se desvíe | un BioProject puede mezclar kits y traer corridas ya recortadas | U4.2 |
+| D24 | `--max_multi` (50) y `--max_random` (3) | dejarlos; ante una fracción alineada baja, mirar largos antes de tocarlos | subirlos inunda la anotación de tRF multicopia | U5.1 |
+| D25 | qué librerías definen los loci | una condición de anotación: las silvestres / control | menos profundidad contra loci definidos por un mutante de la ruta | U6.1 |
+| D26 | anotar por estudio o todo junto | por estudio, 18 proyectos | profundidad contra poder medir replicación | U6.4 |
 
 ## E. Errores silenciosos más probables
 
 Ninguno de estos hace fallar a un programa. Todos se ven solo midiendo.
+
+### Upstream (Parte U)
+
+- **`prefetch` sale con código 0 sin dejar un `.sra`** cuando la corrida solo existe en SRA Lite, o cuando el resolver no encuentra nada. Busca el fichero, no mires el código.
+- **El adaptador equivocado no vacía ruidosamente**: con `--trimmed-only`, el `.t.fq.gz` sale casi vacío y todo sigue en verde. Lo atrapa comparar la retención medida contra la esperada, corrida por corrida.
+- **Un adaptador `"None"` hace desaparecer la librería**: `yasma trim` la saltea y no la suma a `trimmed_libraries`. No hay error, y la corrida no está en el BAM.
+- **`PRE-TRIMMED` no pasa por la ventana 15-50 en el recorte**; la aplica el alineador. Con un bowtie propio, ese filtro no existe.
+- **Alinear contra el genoma equivocado sale con código 0** y escribe un BAM. Lo único que lo delata es la fracción alineada.
+- **"Poco alineado" son dos diagnósticos opuestos**: sin ningún alineamiento (no son de este genoma) y por encima de `-m` (genoma repetitivo). Con una sola columna se leen igual.
+- **Una corrida sin `@RG` en el BAM desaparece del análisis sin ruido**, porque `tradeoff` agrega por read group.
+- **`--min_length` / `--max_length` de `tradeoff` no filtran lecturas** en v1.1.1, pero quedan escritos en `params.json` y se leen como un filtro que no existe.
 
 ### Coordenadas y hebra
 
@@ -1495,6 +2043,12 @@ Ninguno de estos hace fallar a un programa. Todos se ven solo midiendo.
 | 3 | tRNA del GFF cubiertos por Rfam casi en su totalidad; ningún miRNA excluye |
 | 4 | % del genoma en TE contra el publicado (escrito antes); CDS cubierto bajo |
 | 5 | identidad de conteos en el 100% de las librerías |
+| U1 | largo total del FASTA = el publicado por NCBI (escrito antes); ningún ensamblado `suppressed` |
+| U2 | veredicto de sRNA-seq **medido** en los 18 proyectos, con su evidencia; corridas = lo que devolvió la ENA |
+| U3 | md5 de cada `.sra`; `vdb-dump --info` (SEQ) = `read_count` de la ENA |
+| U4 | retención medida contra la esperada por corrida; ninguna `VACIA`; ninguna librería perdida por adaptador `None` |
+| U5 | colocado y sin-alinear como dos columnas; cada corrida con su `@RG`; pesado de multimapeados comprobado en tus datos |
+| U6 | fracción de lecturas dentro de loci; loci del primario contra los del duplicado; `width == Length` |
 | 6 | orientación: decide en los loci `-`; base: una convención reproduce `Reads` en el 100% de la muestra; `width == Length` en el 100% |
 | 7 | los 18 casos conocidos donde tienen que estar; márgenes; Xia2020 con evidencia |
 | 8 | reads por locus = `Reads` de YASMA |
@@ -1520,3 +2074,5 @@ Ninguno de estos hace fallar a un programa. Todos se ven solo midiendo.
 - Infernal (manual, tutorial de anotación de genomas con `cmscan`): [github.com/EddyRivasLab/infernal](https://github.com/EddyRivasLab/infernal). Rfam, anotación de genomas: [docs.rfam.org/en/latest/genome-annotation.html](https://docs.rfam.org/en/latest/genome-annotation.html). FTP: [ftp.ebi.ac.uk/pub/databases/Rfam](https://ftp.ebi.ac.uk/pub/databases/Rfam/).
 - HMMER (formato `tblout` de `nhmmer`): [github.com/EddyRivasLab/hmmer](https://github.com/EddyRivasLab/hmmer). Easel (`esl-shuffle -d`): [github.com/EddyRivasLab/easel](https://github.com/EddyRivasLab/easel).
 - EDTA: [github.com/oushujun/EDTA](https://github.com/oushujun/EDTA). EarlGrey: [github.com/TobyBaril/EarlGrey](https://github.com/TobyBaril/EarlGrey).
+- sra-tools (`prefetch`, `fasterq-dump`, `vdb-dump`): [github.com/ncbi/sra-tools](https://github.com/ncbi/sra-tools). NCBI Datasets (`datasets summary genome`): [ncbi.nlm.nih.gov/datasets](https://www.ncbi.nlm.nih.gov/datasets/).
+- cutadapt: [cutadapt.readthedocs.io](https://cutadapt.readthedocs.io/). bowtie 1: [bowtie-bio.sourceforge.net/manual.shtml](https://bowtie-bio.sourceforge.net/manual.shtml). pysam: [pysam.readthedocs.io](https://pysam.readthedocs.io/).
